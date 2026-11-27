@@ -571,7 +571,7 @@ public static class AboutContent
         $"{Sub}Your four responses{SubEnd}\n" +
         "<b>1  Ignore</b>  —  do nothing. Fine for false alarms, costly for real threats.\n" +
         "<b>2  Track</b>  —  follow and scan it. Low risk, and it reveals what a cargo craft carries.\n" +
-        "<b>3  Intercept</b>  —  shoot it down. Stops it, but a wreck can spill its cargo.\n" +
+        "<b>3  Intercept</b>  —  shoot it down. Stops it, but a wreck can spill its cargo, and an alien craft may come down intact.\n" +
         "<b>4  Dispatch</b>  —  send the squad. Best when people are at risk or cargo should be recovered intact.\n\n" +
         $"{Head}Strategic priority{HeadEnd}\n" +
         "Choose what X-Con focuses on. You can change it at any time.\n" +
@@ -582,10 +582,12 @@ public static class AboutContent
         "<b>1 – 4</b>   Answer a contact (Ignore / Track / Intercept / Dispatch)\n" +
         "<b>Q W E</b>   Strategic priority (Coverage / Research / Response)\n" +
         "<b>H</b>   Send the hazmat team to the oldest hazard site\n" +
+        "<b>R</b>   Send the recovery team to the most urgent crash site\n" +
         "<b>L</b>   Change the squad kit (Standard / Hazmat / Heavy / Recon)\n" +
         "<b>Esc</b>   Close the current message; press again for the menu\n" +
         "<b>Menu  Leave Fullscreen</b>   Exit fullscreen in the browser (or hold Esc)\n" +
         "<b>U</b>   Call in a contact (Training only)\n" +
+        "<b>Shift+R</b>   Drop a test crash site (Training only)\n" +
         "<b>M</b>   Jump to the next rank, to try its bonus; <b>Shift+M</b> resets your career (Training only)\n\n" +
         $"{Head}Score and medals{HeadEnd}\n" +
         "You score for answered contacts, coverage, Education and every second you survive. " +
@@ -597,7 +599,8 @@ public static class AboutContent
         "  •  Read the Analysis report before you answer: the segment and intent tell you a lot.\n" +
         "  •  Track when you are unsure. Intercept when behaviour turns hostile. Dispatch when civilians are at risk.\n" +
         "  •  Watch the 'Archangel Protocol Brief' posts for clues about intent.\n" +
-        "  •  Clean up hazard sites quickly: they raise Permit Risk every minute they stay open.";
+        "  •  Clean up hazard sites quickly: they raise Permit Risk every minute they stay open.\n" +
+        "  •  When a craft comes down, press R at once: the salvagers are already on their way.";
 
     private static string CareerSection()
     {
@@ -642,6 +645,14 @@ public static class AboutContent
         $"{Head}Hazard sites{HeadEnd}\n" +
         "Spilled hazardous cargo leaves a hazard site on the map. It adds Permit Risk every minute " +
         "until the hazmat team contains it (key <b>H</b>).\n\n" +
+        $"{Head}Crash sites: the tech race{HeadEnd}\n" +
+        "An intercepted Grey, Dark or Green craft sometimes comes down in one piece. Salvagers race you for the wreck: " +
+        "a crash site's ring shrinks and its timer counts down until they arrive. Press <b>R</b> to send the recovery team " +
+        $"to the most urgent site. It travels {XCon.Recovery.CrashSiteRules.TeamTravelSeconds:0} s, holds the site once there, " +
+        $"and needs {XCon.Recovery.CrashSiteRules.RecoverySeconds:0} s to lift the wreck. One site at a time.\n" +
+        $"  •  Recovered: Education +{XCon.Recovery.CrashSiteRules.RecoveredEducationGain:0} and +{XCon.Recovery.CrashSiteRules.RecoveredScore} points.\n" +
+        $"  •  Lost: the wreck is sold on the black market. Permit Risk rises and you lose {XCon.Recovery.CrashSiteRules.LostScorePenalty} points.\n" +
+        "  •  Dark hulls crash most often, Greys least. Harder difficulties bring the salvagers sooner.\n\n" +
         $"{Head}Squad kits{HeadEnd}\n" +
         "Dispatch uses the squad's current kit. Switching takes 20 seconds.\n" +
         "<b>Standard</b>  —  all-rounder.\n" +

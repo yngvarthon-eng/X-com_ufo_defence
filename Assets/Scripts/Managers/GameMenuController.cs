@@ -34,6 +34,7 @@ public class GameMenuController : MonoBehaviour
         public int regionsContaminated;
         public string networkStateJson;
         public string hazardSitesJson; // Open sites and the hazmat team; missing in older saves.
+        public string crashSitesJson;  // Crash sites, the recovery team and totals; missing in older saves.
         public string squadLoadout;
         public int squadExposures;
         public string difficulty; // Enum name; missing in older saves, which keeps the current choice.
@@ -497,6 +498,7 @@ public class GameMenuController : MonoBehaviour
             regionsContaminated = XCon.Smuggling.HazardSiteManager.Instance != null ? XCon.Smuggling.HazardSiteManager.Instance.RegionsContaminated : 0,
             networkStateJson = XCon.Smuggling.SmugglingNetwork.Instance != null ? XCon.Smuggling.SmugglingNetwork.Instance.ExportStateJson() : string.Empty,
             hazardSitesJson = XCon.Smuggling.HazardSiteManager.Instance != null ? XCon.Smuggling.HazardSiteManager.Instance.ExportOpenSitesJson() : string.Empty,
+            crashSitesJson = XCon.Recovery.CrashSiteManager.Instance != null ? XCon.Recovery.CrashSiteManager.Instance.ExportStateJson() : string.Empty,
             squadLoadout = SquadManager.Instance != null ? SquadManager.Instance.Loadout.ToString() : string.Empty,
             squadExposures = SquadManager.Instance != null ? SquadManager.Instance.Exposures : 0,
             difficulty = Difficulty.Active.ToString(),
@@ -560,6 +562,7 @@ public class GameMenuController : MonoBehaviour
             regionsContaminated = data.regionsContaminated,
             networkStateJson = data.networkStateJson,
             hazardSitesJson = data.hazardSitesJson,
+            crashSitesJson = data.crashSitesJson,
             squadLoadout = data.squadLoadout,
             squadExposures = data.squadExposures,
             commanderName = data.commanderName,

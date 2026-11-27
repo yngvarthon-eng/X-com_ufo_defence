@@ -1192,6 +1192,7 @@ public class UFOManager : MonoBehaviour
         // Before ExecuteResponseActions: an Intercept removes the UFO visual, and a spill needs
         // its screen position to place the hazard site marker.
         ApplyMuleCargoConsequences(pendingContactId, choice, expired: false);
+        TryOpenCrashSite(pendingContactId, choice);
         ExecuteResponseActions(pendingContactId, choice, pendingContactPosition);
 
         var queue = BoxMessageQueue.Instance != null ? BoxMessageQueue.Instance : UnityEngine.Object.FindAnyObjectByType<BoxMessageQueue>();
@@ -2755,6 +2756,27 @@ public class UFOManager : MonoBehaviour
     public void AdjustHumanEscalation(int delta)
     {
         AdjustEscalationStage(UFOSpeciesSegment.Human, delta);
+    }
+
+    /// <summary>An intercepted alien craft may come down in one piece and leave a crash site to race for.</summary>
+    private void TryOpenCrashSite(int contactId, UFOResponseChoice choice)
+    {
+        if (choice != UFOResponseChoice.Intercept
+            || !contactRecordsById.TryGetValue(contactId, out var record)
+            || !record.HasOutcome
+            || record.Intent == UFOIntent.FalseAlarm)
+        {
+            return;
+        }
+
+        var segment = record.Segment.ToString();
+        if (UnityEngine.Random.value >= XCon.Recovery.CrashSiteRules.CrashChance(segment))
+        {
+            return;
+        }
+
+        var sites = XCon.Recovery.CrashSiteManager.Instance != null ? XCon.Recovery.CrashSiteManager.Instance : GetComponent<XCon.Recovery.CrashSiteManager>();
+        sites?.CreateSite(contactId, $"{segment} craft", GetContactViewportPosition(contactId));
     }
 
     private void OpenHazardSite(int contactId, CargoHazard hazard)

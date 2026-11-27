@@ -241,6 +241,7 @@ public static class CommanderCareer
         public float permitRisk;
         public int sitesContained;
         public int warheadsSeized;
+        public int wrecksRecovered;
     }
 
     public sealed class Commendation
@@ -282,6 +283,8 @@ public static class CommanderCareer
             (g, r) => g.sitesContained >= 3),
         new("warhead_hunter", "Warhead Hunter", "Seize 2 warheads in one game.", 150,
             (g, r) => g.warheadsSeized >= 2),
+        new("tech_race", "Tech Race", "Recover 3 crashed craft in one game.", 150,
+            (g, r) => g.wrecksRecovered >= 3),
         new("hard_line", "Hard Line", "Win a Mission on Hard.", 200,
             (g, r) => g.mode == GameMode.Mission && g.victory && g.difficulty == DifficultyLevel.Hard),
         new("long_watch", "Long Watch", "Hold out for 20 minutes in Endurance.", 200,

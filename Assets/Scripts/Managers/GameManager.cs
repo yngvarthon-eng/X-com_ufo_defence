@@ -1,6 +1,7 @@
 using UnityEngine;
 using XCon.UI.Boxes;
 using XCon.Smuggling;
+using XCon.Recovery;
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -75,6 +76,7 @@ public class GameManager : MonoBehaviour
         public int regionsContaminated;
         public string networkStateJson;
         public string hazardSitesJson;
+        public string crashSitesJson;
         public string squadLoadout;
         public int squadExposures;
         public string commanderName;
@@ -296,6 +298,11 @@ public class GameManager : MonoBehaviour
         if (GetComponent<HazardSiteManager>() == null)
         {
             gameObject.AddComponent<HazardSiteManager>();
+        }
+
+        if (GetComponent<CrashSiteManager>() == null)
+        {
+            gameObject.AddComponent<CrashSiteManager>();
         }
 
         if (GetComponent<SmugglingNetwork>() == null)
@@ -530,7 +537,7 @@ public class GameManager : MonoBehaviour
         panelRect.anchorMax = new Vector2(0.5f, 0f);
         panelRect.pivot = new Vector2(0.5f, 0f);
         panelRect.anchoredPosition = new Vector2(0f, 30f);
-        panelRect.sizeDelta = new Vector2(720f, 640f);
+        panelRect.sizeDelta = new Vector2(720f, 684f);
 
         var parent = readyToPlayPanel.transform;
 
@@ -584,28 +591,38 @@ public class GameManager : MonoBehaviour
         welcomeInfoLabel.rectTransform.sizeDelta = new Vector2(660f, 44f);
 
         var keys = CreatePanelLabel(parent, "WelcomeKeys",
-            "In game:  1-4 respond  ·  Q W E priority  ·  L squad kit  ·  H hazmat  ·  Esc menu", 16, new Vector2(0f, -488f));
+            "In game:  1-4 respond  ·  Q W E priority  ·  L kit  ·  H hazmat  ·  R recovery  ·  Esc menu", 16, new Vector2(0f, -488f));
         keys.alignment = TextAnchor.MiddleCenter;
         keys.color = new Color(0.8f, 0.8f, 0.8f, 1f);
         keys.rectTransform.sizeDelta = new Vector2(680f, 24f);
 
-        var howToButton = CreatePanelButton(parent, "WelcomeHowToButton", "How to Play", new Vector2(-262f, -524f), new Vector2(150f, 48f));
+        // Crash sites are the newest mechanic and easy to miss, so R gets its own explanation here.
+        var recovery = CreatePanelLabel(parent, "WelcomeRecovery",
+            "<b>R  Recovery:</b> a shot-down alien craft can crash intact. Press R to send the team\n" +
+            $"before salvagers get it: +{XCon.Recovery.CrashSiteRules.RecoveredScore} and Education, or lose it: -{XCon.Recovery.CrashSiteRules.LostScorePenalty} and Permit Risk.",
+            15, new Vector2(0f, -514f));
+        recovery.alignment = TextAnchor.MiddleCenter;
+        recovery.supportRichText = true;
+        recovery.color = new Color(0.45f, 0.85f, 1f, 1f);
+        recovery.rectTransform.sizeDelta = new Vector2(680f, 40f);
+
+        var howToButton = CreatePanelButton(parent, "WelcomeHowToButton", "How to Play", new Vector2(-262f, -568f), new Vector2(150f, 48f));
         howToButton.onClick.AddListener(() => OpenAboutFromWelcome(AboutContent.HowToPlayTab));
         SetButtonFontSize(howToButton, 18);
 
-        var highscoresButton = CreatePanelButton(parent, "WelcomeHighscoresButton", "Highscores", new Vector2(-102f, -524f), new Vector2(150f, 48f));
+        var highscoresButton = CreatePanelButton(parent, "WelcomeHighscoresButton", "Highscores", new Vector2(-102f, -568f), new Vector2(150f, 48f));
         highscoresButton.onClick.AddListener(() => OpenAboutFromWelcome(AboutContent.HighscoresTab));
         SetButtonFontSize(highscoresButton, 18);
 
-        var recordButton = CreatePanelButton(parent, "WelcomeRecordButton", "Service Record", new Vector2(63f, -524f), new Vector2(160f, 48f));
+        var recordButton = CreatePanelButton(parent, "WelcomeRecordButton", "Service Record", new Vector2(63f, -568f), new Vector2(160f, 48f));
         recordButton.onClick.AddListener(() => OpenAboutFromWelcome(AboutContent.ServiceRecordTab));
         SetButtonFontSize(recordButton, 18);
 
-        var startButton = CreatePanelButton(parent, "WelcomeStartButton", "START", new Vector2(248f, -524f), new Vector2(190f, 48f));
+        var startButton = CreatePanelButton(parent, "WelcomeStartButton", "START", new Vector2(248f, -568f), new Vector2(190f, 48f));
         startButton.onClick.AddListener(ConfirmReadyToPlay);
         startButton.GetComponent<Image>().color = new Color(0.55f, 0.95f, 0.6f, 1f);
 
-        readySkipToggle = CreatePanelToggle(parent, "WelcomeSkipToggle", "Skip this screen on Play Again", new Vector2(0f, -590f), new Vector2(320f, 28f));
+        readySkipToggle = CreatePanelToggle(parent, "WelcomeSkipToggle", "Skip this screen on Play Again", new Vector2(0f, -634f), new Vector2(320f, 28f));
         readySkipToggle.SetIsOnWithoutNotify(PlayerPrefs.GetInt(SkipWelcomeOnPlayAgainPrefKey, 0) == 1);
         readySkipToggle.onValueChanged.AddListener(OnReadySkipNextTimeChanged);
 
@@ -1034,6 +1051,8 @@ public class GameManager : MonoBehaviour
         {
             network.ImportStateJson(state.networkStateJson);
         }
+
+        GetCrashSites()?.ImportStateJson(state.crashSitesJson);
 
         var squad = GetSquad();
         if (squad != null)
@@ -1572,6 +1591,7 @@ public class GameManager : MonoBehaviour
             permitRisk = ufo != null ? ufo.PermitRisk : 0f,
             sitesContained = hazardSites != null ? hazardSites.SitesContained : 0,
             warheadsSeized = ufo != null ? ufo.WarheadsSeized : 0,
+            wrecksRecovered = GetCrashSites() != null ? GetCrashSites().Recovered : 0,
         }));
         foreach (var c in lastCommendations)
         {
@@ -1732,7 +1752,7 @@ public class GameManager : MonoBehaviour
             $"{modeTitle}{difficultySuffix}{pausedSuffix}{opsSuffix}{archangelSuffix}\n" +
             $"{timeLabel}: {minutes}:{seconds:00}  Score: {score}\n" +
             $"<color=#FFDB73>{RankedName}</color>\n" +
-            (GameModes.IsTraining ? "<color=#9FD3FF>Training: no fail, no highscores. U = spawn contact, M = next rank (Shift+M reset)</color>\n" : string.Empty) +
+            (GameModes.IsTraining ? "<color=#9FD3FF>Training: no fail, no highscores. U = spawn contact, Shift+R = crash site, M = next rank (Shift+M reset)</color>\n" : string.Empty) +
             $"Best: {bestScore}  Medal: {medalText}\n" +
             $"Priority: {currentPriority}  {progressText}\n" +
             $"Contacts: {ufo.TotalContactsSpawned}  Responses: {ufo.RespondedContactsCount}  Missed: {ufo.ExpiredResponsesCount}\n" +
@@ -1779,7 +1799,11 @@ public class GameManager : MonoBehaviour
         var network = GetSmugglingNetwork();
         var networkLine = network != null ? network.BuildHudLine() : string.Empty;
 
+        var crash = GetCrashSites();
+        var crashLine = crash != null ? crash.BuildHudLine() : string.Empty;
+
         var text = string.IsNullOrEmpty(line) ? string.Empty : "\n" + line;
+        text = string.IsNullOrEmpty(crashLine) ? text : text + "\n" + crashLine;
         return string.IsNullOrEmpty(networkLine) ? text : text + "\n" + networkLine;
     }
 
@@ -1800,7 +1824,13 @@ public class GameManager : MonoBehaviour
             network.AppendScoreLines(networkScoreLines);
         }
 
+        GetCrashSites()?.AppendScoreLines(networkScoreLines);
         return networkScoreLines;
+    }
+
+    private CrashSiteManager GetCrashSites()
+    {
+        return CrashSiteManager.Instance != null ? CrashSiteManager.Instance : GetComponent<CrashSiteManager>();
     }
 
     private HazardSiteManager GetHazardSites()

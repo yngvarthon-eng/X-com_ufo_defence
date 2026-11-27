@@ -645,7 +645,8 @@ namespace XCon.Smuggling
             }
         }
 
-        private static Sprite GetRingSprite()
+        /// <summary>Shared ring sprite for map markers (also used by crash sites).</summary>
+        internal static Sprite GetRingSprite()
         {
             if (ringSprite != null)
             {

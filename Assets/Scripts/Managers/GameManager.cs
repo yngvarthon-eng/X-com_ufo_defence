@@ -3,6 +3,7 @@ using XCon.UI.Boxes;
 using XCon.Smuggling;
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 
@@ -143,6 +144,8 @@ public class GameManager : MonoBehaviour
     private Text welcomeRankLabel;
     private bool rankStartBonusPending;
     private int lastMeritEarned;
+    private int lastCommendationMerit;
+    private readonly List<CommanderCareer.Commendation> lastCommendations = new();
     private CommanderRank lastRankBefore;
     private CommanderRank lastRankAfter;
     private int lastMeritTotal;
@@ -457,8 +460,8 @@ public class GameManager : MonoBehaviour
         string body;
         if (shift)
         {
-            CommanderCareer.SetMerit(commanderName, 0);
-            body = "Career reset to Recruit, 0 merit.";
+            CommanderCareer.ResetCareer(commanderName);
+            body = "Career reset: Recruit, 0 merit, empty service record and no commendations.";
         }
         else if (CommanderCareer.IsTopRank(rank))
         {
@@ -1503,7 +1506,7 @@ public class GameManager : MonoBehaviour
         }
 
         var medalTier = GetMedalTier(score);
-        AwardCareerMerit(reason, score, medalTier);
+        AwardCareerMerit(reason, ufo, score, medalTier);
         lastHighscorePlace = GameModes.IsTraining ? 0 : HighscoreTable.Submit(GameModes.Active, Difficulty.Active, new HighscoreTable.Entry
         {
             name = commanderName,
@@ -1538,9 +1541,11 @@ public class GameManager : MonoBehaviour
     }
 
     /// <summary>Training earns nothing. Endurance counts as survived after 10 minutes.</summary>
-    private void AwardCareerMerit(MissionEndReason reason, int score, MedalTier medalTier)
+    private void AwardCareerMerit(MissionEndReason reason, UFOManager ufo, int score, MedalTier medalTier)
     {
         lastMeritEarned = 0;
+        lastCommendationMerit = 0;
+        lastCommendations.Clear();
         lastRankBefore = lastRankAfter = CommanderCareer.ActiveRank;
         lastMeritTotal = CommanderCareer.LoadMerit(commanderName);
         if (GameModes.IsTraining)
@@ -1551,6 +1556,29 @@ public class GameManager : MonoBehaviour
         var survived = reason == MissionEndReason.Victory
             || (GameModes.Active == GameMode.Endurance && missionElapsedSeconds >= CommanderCareer.EnduranceSurvivalSeconds);
         lastMeritEarned = CommanderCareer.MeritForGame(score, (int)medalTier, survived);
+
+        var hazardSites = GetHazardSites();
+        lastCommendations.AddRange(CommanderCareer.NewCommendations(commanderName, new CommanderCareer.GameStats
+        {
+            mode = GameModes.Active,
+            difficulty = Difficulty.Active,
+            victory = reason == MissionEndReason.Victory,
+            medalTier = (int)medalTier,
+            seconds = Mathf.FloorToInt(missionElapsedSeconds),
+            contacts = ufo != null ? ufo.TotalContactsSpawned : 0,
+            responded = ufo != null ? ufo.RespondedContactsCount : 0,
+            missed = ufo != null ? ufo.ExpiredResponsesCount : 0,
+            education = ufo != null ? ufo.Education : 0f,
+            permitRisk = ufo != null ? ufo.PermitRisk : 0f,
+            sitesContained = hazardSites != null ? hazardSites.SitesContained : 0,
+            warheadsSeized = ufo != null ? ufo.WarheadsSeized : 0,
+        }));
+        foreach (var c in lastCommendations)
+        {
+            lastCommendationMerit += c.Merit;
+        }
+
+        lastMeritEarned += lastCommendationMerit;
         var result = CommanderCareer.AddMerit(commanderName, lastMeritEarned);
         lastRankBefore = result.before;
         lastRankAfter = result.after;
@@ -1568,6 +1596,7 @@ public class GameManager : MonoBehaviour
             merit = lastMeritEarned,
             victory = reason == MissionEndReason.Victory,
             dateUtc = DateTime.UtcNow.ToString("o"),
+            commendations = lastCommendations.ConvertAll(c => c.Id),
         });
     }
 
@@ -1579,7 +1608,13 @@ public class GameManager : MonoBehaviour
             return "\n\n<color=#9FD3FF>Training earns no merit.</color>";
         }
 
-        var text = $"\n\n<color=#9FD3FF>Merit +{lastMeritEarned}  ·  {CommanderCareer.ProgressText(lastMeritTotal)}</color>";
+        var fromCommendations = lastCommendationMerit > 0 ? $" ({lastCommendationMerit} from commendations)" : string.Empty;
+        var text = $"\n\n<color=#9FD3FF>Merit +{lastMeritEarned}{fromCommendations}  ·  {CommanderCareer.ProgressText(lastMeritTotal)}</color>";
+        foreach (var c in lastCommendations)
+        {
+            text += $"\n<color=#FFDB73><b>COMMENDATION: {c.Title}</b></color>  <color=#9FD3FF>+{c.Merit} merit</color>";
+        }
+
         if (lastRankAfter > lastRankBefore)
         {
             text += $"\n<color=#FFDB73><b>PROMOTED TO {CommanderCareer.Label(lastRankAfter).ToUpperInvariant()}</b></color>";

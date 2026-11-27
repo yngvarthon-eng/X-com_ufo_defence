@@ -424,6 +424,15 @@ public static class AboutContent
             sb.Append($"  •  <b>{CommanderCareer.Label(r)}</b>: {CommanderCareer.UnlockText(r)}\n");
         }
 
+        sb.Append($"\n{Sub}Commendations  {record.commendations.Count} / {CommanderCareer.Commendations.Length}{SubEnd}\n");
+        foreach (var c in CommanderCareer.Commendations)
+        {
+            var earned = record.commendations.Find(e => e.id == c.Id);
+            sb.Append(string.IsNullOrEmpty(earned.id)
+                ? $"  <color=#6B7480>•  {c.Title}  —  {c.Description}  (+{c.Merit})</color>\n"
+                : $"  <color=#FFDB73>•  <b>{c.Title}</b></color>  —  {c.Description}  <color=#9AA3AD>{ShortDate(earned.dateUtc)}</color>\n");
+        }
+
         sb.Append($"\n{Sub}Statistics{SubEnd}\n");
         if (record.GamesPlayed == 0)
         {
@@ -480,6 +489,14 @@ public static class AboutContent
             : game.victory ? "<color=#8CFF8C>won</color>" : "<color=#FF9B9B>failed</color>";
         var medal = string.IsNullOrEmpty(game.medal) ? string.Empty : $"  ·  {MedalTag(game.medal)}";
         var promoted = string.IsNullOrEmpty(game.promotedTo) ? string.Empty : $"  ·  <color=#FFDB73><b>promoted to {game.promotedTo}</b></color>";
+        if (game.commendations != null)
+        {
+            foreach (var id in game.commendations)
+            {
+                var c = CommanderCareer.FindCommendation(id);
+                promoted += c == null ? string.Empty : $"  ·  <color=#FFDB73>{c.Title}</color>";
+            }
+        }
         return $"  <color=#9AA3AD>{ShortDate(game.dateUtc)}</color>  {mode}, {level}  ·  {result}  ·  {game.score.ToString("N0", CultureInfo.InvariantCulture)} pts{medal}  ·  <color=#9FD3FF>+{game.merit} merit</color>{promoted}\n";
     }
 
@@ -590,7 +607,8 @@ public static class AboutContent
         sb.Append($"{CommanderCareer.BronzeBonus} / {CommanderCareer.SilverBonus} / {CommanderCareer.GoldBonus} for a Bronze / Silver / Gold medal ");
         sb.Append($"and {CommanderCareer.SurvivalBonus} for surviving (in Endurance: holding {Mathf.RoundToInt(CommanderCareer.EnduranceSurvivalSeconds / 60f)} minutes). ");
         sb.Append("Training earns none. Each commander name has its own career, and a new rank applies from the next game. ");
-        sb.Append("The <b>Service Record</b> tab shows your rank, medals and recent games.\n");
+        sb.Append("<b>Commendations</b> are one-off awards for feats such as winning without a miss; each pays extra merit the first time. ");
+        sb.Append("The <b>Service Record</b> tab shows your rank, commendations, medals and recent games.\n");
         for (var r = CommanderRank.Recruit; r <= CommanderRank.General; r++)
         {
             var unlock = CommanderCareer.UnlockText(r);

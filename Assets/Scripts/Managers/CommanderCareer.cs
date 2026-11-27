@@ -106,6 +106,14 @@ public static class CommanderCareer
         public int merit;
         public bool victory;
         public string dateUtc;     // ISO 8601.
+        public List<string> commendations; // Ids earned in this game.
+    }
+
+    [Serializable]
+    public struct EarnedCommendation
+    {
+        public string id;
+        public string dateUtc;
     }
 
     /// <summary>Lifetime totals for one commander, plus the latest games (newest first).</summary>
@@ -124,6 +132,9 @@ public static class CommanderCareer
         public int totalSeconds;
         public string firstGameUtc = string.Empty;
         public List<GameRecord> recent = new();
+        public List<EarnedCommendation> commendations = new();
+
+        public bool HasCommendation(string id) => commendations.Exists(c => c.id == id);
 
         public int GamesPlayed => missionGames + enduranceGames;
     }
@@ -146,6 +157,7 @@ public static class CommanderCareer
         {
             var record = JsonUtility.FromJson<ServiceRecord>(json) ?? new ServiceRecord();
             record.recent ??= new List<GameRecord>();
+            record.commendations ??= new List<EarnedCommendation>();
             return record;
         }
         catch (Exception e)
@@ -185,6 +197,14 @@ public static class CommanderCareer
             record.firstGameUtc = game.dateUtc;
         }
 
+        foreach (var id in game.commendations ?? new List<string>())
+        {
+            if (!record.HasCommendation(id))
+            {
+                record.commendations.Add(new EarnedCommendation { id = id, dateUtc = game.dateUtc });
+            }
+        }
+
         record.recent.Insert(0, game);
         if (record.recent.Count > RecentGamesKept)
         {
@@ -194,6 +214,98 @@ public static class CommanderCareer
         PlayerPrefs.SetString(RecordPrefKeyPrefix + NameKey(commanderName), JsonUtility.ToJson(record));
         AddToRoster(commanderName);
         PlayerPrefs.Save();
+    }
+
+    /// <summary>Wipe a commander's merit, service record and commendations. Used by the Training test key (Shift+M).</summary>
+    public static void ResetCareer(string commanderName)
+    {
+        PlayerPrefs.SetInt(PrefKey(commanderName), 0);
+        PlayerPrefs.DeleteKey(RecordPrefKeyPrefix + NameKey(commanderName));
+        PlayerPrefs.Save();
+    }
+
+    // ---- Commendations ----
+
+    /// <summary>What happened in one finished game; the input for commendations.</summary>
+    public struct GameStats
+    {
+        public GameMode mode;
+        public DifficultyLevel difficulty;
+        public bool victory;
+        public int medalTier;      // 0 none, 1 Bronze, 2 Silver, 3 Gold.
+        public int seconds;
+        public int contacts;
+        public int responded;
+        public int missed;
+        public float education;
+        public float permitRisk;
+        public int sitesContained;
+        public int warheadsSeized;
+    }
+
+    public sealed class Commendation
+    {
+        public Commendation(string id, string title, string description, int merit, Func<GameStats, ServiceRecord, bool> earned)
+        {
+            Id = id;
+            Title = title;
+            Description = description;
+            Merit = merit;
+            Earned = earned;
+        }
+
+        public string Id { get; }
+        public string Title { get; }
+        public string Description { get; }
+        public int Merit { get; }
+        public Func<GameStats, ServiceRecord, bool> Earned { get; }
+    }
+
+    public const int CleanSweepMinContacts = 5;
+
+    /// <summary>One-off awards. Each is earned once per commander and pays its merit on top of the game's merit.</summary>
+    public static readonly Commendation[] Commendations =
+    {
+        new("first_operation", "First Operation", "Finish your first Mission or Endurance game.", 25,
+            (g, r) => true),
+        new("busy_shift", "Busy Shift", "Answer 15 contacts in one game.", 75,
+            (g, r) => g.responded >= 15),
+        new("gold_standard", "Gold Standard", "Earn a Gold medal.", 100,
+            (g, r) => g.medalTier >= 3),
+        new("clean_sweep", "Clean Sweep", $"Win a Mission without missing a contact (at least {CleanSweepMinContacts} contacts).", 150,
+            (g, r) => g.mode == GameMode.Mission && g.victory && g.missed == 0 && g.contacts >= CleanSweepMinContacts),
+        new("low_profile", "Low Profile", "Win a Mission with Permit Risk under 20.", 100,
+            (g, r) => g.mode == GameMode.Mission && g.victory && g.permitRisk < 20f),
+        new("educator", "Educator", "End a game with Education at 60 or more.", 100,
+            (g, r) => g.education >= 60f),
+        new("hazmat_hero", "Hazmat Hero", "Contain 3 hazard sites in one game.", 100,
+            (g, r) => g.sitesContained >= 3),
+        new("warhead_hunter", "Warhead Hunter", "Seize 2 warheads in one game.", 150,
+            (g, r) => g.warheadsSeized >= 2),
+        new("hard_line", "Hard Line", "Win a Mission on Hard.", 200,
+            (g, r) => g.mode == GameMode.Mission && g.victory && g.difficulty == DifficultyLevel.Hard),
+        new("long_watch", "Long Watch", "Hold out for 20 minutes in Endurance.", 200,
+            (g, r) => g.mode == GameMode.Endurance && g.seconds >= 20 * 60),
+        new("veteran", "Veteran", "Finish 10 games.", 100,
+            (g, r) => r.GamesPlayed + 1 >= 10),
+    };
+
+    public static Commendation FindCommendation(string id) => Array.Find(Commendations, c => c.Id == id);
+
+    /// <summary>Commendations this game earns that the commander does not have yet. Call before <see cref="RecordGame"/>.</summary>
+    public static List<Commendation> NewCommendations(string commanderName, GameStats game)
+    {
+        var record = LoadRecord(commanderName);
+        var earned = new List<Commendation>();
+        foreach (var c in Commendations)
+        {
+            if (!record.HasCommendation(c.Id) && c.Earned(game, record))
+            {
+                earned.Add(c);
+            }
+        }
+
+        return earned;
     }
 
     /// <summary>Every commander name with a career on this device, in the order first seen.</summary>

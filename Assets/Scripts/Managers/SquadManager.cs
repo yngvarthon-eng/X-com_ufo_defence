@@ -20,7 +20,7 @@ public enum SquadLoadout
 public static class SquadLoadoutRules
 {
     /// <summary>Time to switch kits. Dispatch uses the old kit until the refit is done.</summary>
-    public const float RefitSeconds = 20f;
+    public static float RefitSeconds => CommanderCareer.RefitSeconds; // 20 s, 12 s from Sergeant.
 
     /// <summary>
     /// Added to the education a Dispatch needs against Grey and Dark contacts.

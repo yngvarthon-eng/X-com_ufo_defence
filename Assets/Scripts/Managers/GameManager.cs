@@ -140,6 +140,12 @@ public class GameManager : MonoBehaviour
     private Text welcomeInfoLabel;
     private SquadLoadout welcomeKit = SquadLoadout.Standard;
     private bool welcomeHiddenForAbout;
+    private Text welcomeRankLabel;
+    private bool rankStartBonusPending;
+    private int lastMeritEarned;
+    private CommanderRank lastRankBefore;
+    private CommanderRank lastRankAfter;
+    private int lastMeritTotal;
     private static bool welcomeRequestedByNewGame;
 
     /// <summary>True while the welcome panel is up; other UI leaves Esc and the menu alone then.</summary>
@@ -324,6 +330,10 @@ public class GameManager : MonoBehaviour
             ApplyRememberedStartChoices();
         }
 
+        CommanderCareer.SetActiveFromCommander(commanderName);
+        // A loaded save already carries its Education; only a new game gets the rank's start bonus.
+        rankStartBonusPending = !loadedSave;
+
         BuildMissionHud();
         RefreshMissionHud();
 
@@ -376,6 +386,7 @@ public class GameManager : MonoBehaviour
         welcomeFocusButton = null;
         welcomeMapButton = null;
         welcomeInfoLabel = null;
+        welcomeRankLabel = null;
         welcomeHiddenForAbout = false;
         IsWelcomeOpen = false;
     }
@@ -390,8 +401,90 @@ public class GameManager : MonoBehaviour
         }
 
         startupWelcomePublished = true;
+        ApplyRankStartBonuses();
         StartCoroutine(PublishStartupWelcomePrompt());
     }
+
+    private void ApplyRankStartBonuses()
+    {
+        if (!rankStartBonusPending)
+        {
+            return;
+        }
+
+        rankStartBonusPending = false;
+        var ufo = GetComponent<UFOManager>();
+        if (ufo != null && CommanderCareer.StartEducationBonus > 0f)
+        {
+            ufo.AddStartingEducation(CommanderCareer.StartEducationBonus);
+        }
+    }
+
+    /// <summary>
+    /// Training only, for testing ranks: M jumps to the next rank, Shift+M resets the career to
+    /// Recruit. Unlike a real promotion, the new rank applies at once.
+    /// </summary>
+    private void TryHandleMeritTestKey()
+    {
+        if (!GameModes.IsTraining || GameMenuController.IsTypingInTextField || GameMenuController.IsPaused)
+        {
+            return;
+        }
+
+        var pressed = false;
+        var shift = false;
+#if ENABLE_INPUT_SYSTEM
+        var keyboard = Keyboard.current;
+        if (keyboard != null && keyboard.mKey.wasPressedThisFrame)
+        {
+            pressed = true;
+            shift = keyboard.shiftKey.isPressed;
+        }
+#endif
+#if ENABLE_LEGACY_INPUT_MANAGER
+        if (!pressed && Input.GetKeyDown(KeyCode.M))
+        {
+            pressed = true;
+            shift = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
+        }
+#endif
+        if (!pressed)
+        {
+            return;
+        }
+
+        var rank = CommanderCareer.ActiveRank;
+        string body;
+        if (shift)
+        {
+            CommanderCareer.SetMerit(commanderName, 0);
+            body = "Career reset to Recruit, 0 merit.";
+        }
+        else if (CommanderCareer.IsTopRank(rank))
+        {
+            body = "Already General, the top rank. Shift+M resets the career.";
+        }
+        else
+        {
+            var next = CommanderCareer.Next(rank);
+            CommanderCareer.SetMerit(commanderName, CommanderCareer.MeritNeeded(next));
+            body = $"Now {CommanderCareer.Label(next)}.\nUnlocked: {CommanderCareer.UnlockText(next)}";
+        }
+
+        CommanderCareer.SetActiveFromCommander(commanderName);
+        body += "\n\nApplies at once. The Captain's Education and the General's briefing come at the start of a game.";
+
+        BoxMessageQueue.Instance?.Publish(new BoxMessage(
+            triggerKey: $"training/merit_test/{Time.frameCount}",
+            channel: BoxChannel.Info,
+            severity: BoxSeverity.Info,
+            sourceTag: "Training",
+            title: "Rank Test",
+            body: body));
+    }
+
+    /// <summary>"Sergeant Yngvar": how messages address the player.</summary>
+    private string RankedName => $"{CommanderCareer.Label(CommanderCareer.ActiveRank)} {commanderName}";
 
     private void ShowReadyToPlayPanel()
     {
@@ -434,7 +527,7 @@ public class GameManager : MonoBehaviour
         panelRect.anchorMax = new Vector2(0.5f, 0f);
         panelRect.pivot = new Vector2(0.5f, 0f);
         panelRect.anchoredPosition = new Vector2(0f, 30f);
-        panelRect.sizeDelta = new Vector2(720f, 610f);
+        panelRect.sizeDelta = new Vector2(720f, 640f);
 
         var parent = readyToPlayPanel.transform;
 
@@ -449,6 +542,7 @@ public class GameManager : MonoBehaviour
 
         const float firstRowY = -108f;
         const float rowStep = 50f;
+        const float RankLineGap = 30f;
 
         CreateWelcomeRowLabel(parent, "Commander name", firstRowY);
         welcomeNameInput = GameMenuController.CreateInputField(
@@ -456,47 +550,59 @@ public class GameManager : MonoBehaviour
             new Vector2(WelcomeControlX, firstRowY - 20f), new Vector2(WelcomeControlWidth, 40f), "Enter commander name");
         welcomeNameInput.characterLimit = 24;
         welcomeNameInput.SetTextWithoutNotify(commanderName);
+        welcomeNameInput.onValueChanged.AddListener(_ => RefreshWelcomeRankLine());
 
-        CreateWelcomeRowLabel(parent, "Mode", firstRowY - rowStep);
-        readyModeButton = CreateWelcomeRowButton(parent, "WelcomeModeButton", firstRowY - rowStep, CycleModeOnReadyPanel);
+        // Rank belongs to the name, so it updates as the name is typed.
+        welcomeRankLabel = CreatePanelLabel(parent, "WelcomeRank", string.Empty, 17, new Vector2(WelcomeControlX, firstRowY - 44f));
+        welcomeRankLabel.alignment = TextAnchor.MiddleLeft;
+        welcomeRankLabel.color = new Color(1f, 0.86f, 0.45f, 1f);
+        welcomeRankLabel.rectTransform.sizeDelta = new Vector2(WelcomeControlWidth, 24f);
+        RefreshWelcomeRankLine();
 
-        CreateWelcomeRowLabel(parent, "Difficulty", firstRowY - rowStep * 2f);
-        readyDifficultyButton = CreateWelcomeRowButton(parent, "WelcomeDifficultyButton", firstRowY - rowStep * 2f, CycleDifficultyOnReadyPanel);
+        CreateWelcomeRowLabel(parent, "Mode", firstRowY - RankLineGap - rowStep);
+        readyModeButton = CreateWelcomeRowButton(parent, "WelcomeModeButton", firstRowY - RankLineGap - rowStep, CycleModeOnReadyPanel);
 
-        CreateWelcomeRowLabel(parent, "Squad kit", firstRowY - rowStep * 3f);
-        welcomeKitButton = CreateWelcomeRowButton(parent, "WelcomeKitButton", firstRowY - rowStep * 3f, CycleKitOnReadyPanel);
+        CreateWelcomeRowLabel(parent, "Difficulty", firstRowY - RankLineGap - rowStep * 2f);
+        readyDifficultyButton = CreateWelcomeRowButton(parent, "WelcomeDifficultyButton", firstRowY - RankLineGap - rowStep * 2f, CycleDifficultyOnReadyPanel);
 
-        CreateWelcomeRowLabel(parent, "Starting focus", firstRowY - rowStep * 4f);
-        welcomeFocusButton = CreateWelcomeRowButton(parent, "WelcomeFocusButton", firstRowY - rowStep * 4f, CycleFocusOnReadyPanel);
+        CreateWelcomeRowLabel(parent, "Squad kit", firstRowY - RankLineGap - rowStep * 3f);
+        welcomeKitButton = CreateWelcomeRowButton(parent, "WelcomeKitButton", firstRowY - RankLineGap - rowStep * 3f, CycleKitOnReadyPanel);
 
-        CreateWelcomeRowLabel(parent, "Map style", firstRowY - rowStep * 5f);
-        welcomeMapButton = CreateWelcomeRowButton(parent, "WelcomeMapButton", firstRowY - rowStep * 5f, CycleMapOnReadyPanel);
+        CreateWelcomeRowLabel(parent, "Starting focus", firstRowY - RankLineGap - rowStep * 4f);
+        welcomeFocusButton = CreateWelcomeRowButton(parent, "WelcomeFocusButton", firstRowY - RankLineGap - rowStep * 4f, CycleFocusOnReadyPanel);
+
+        CreateWelcomeRowLabel(parent, "Map style", firstRowY - RankLineGap - rowStep * 5f);
+        welcomeMapButton = CreateWelcomeRowButton(parent, "WelcomeMapButton", firstRowY - RankLineGap - rowStep * 5f, CycleMapOnReadyPanel);
 
         // Explains whichever choice was changed last, so each option says what it does.
-        welcomeInfoLabel = CreatePanelLabel(parent, "WelcomeInfo", string.Empty, 17, new Vector2(0f, -410f));
+        welcomeInfoLabel = CreatePanelLabel(parent, "WelcomeInfo", string.Empty, 17, new Vector2(0f, -440f));
         welcomeInfoLabel.alignment = TextAnchor.MiddleCenter;
         welcomeInfoLabel.color = new Color(0.55f, 0.9f, 1f, 1f);
         welcomeInfoLabel.rectTransform.sizeDelta = new Vector2(660f, 44f);
 
         var keys = CreatePanelLabel(parent, "WelcomeKeys",
-            "In game:  1-4 respond  ·  Q W E priority  ·  L squad kit  ·  H hazmat  ·  Esc menu", 16, new Vector2(0f, -458f));
+            "In game:  1-4 respond  ·  Q W E priority  ·  L squad kit  ·  H hazmat  ·  Esc menu", 16, new Vector2(0f, -488f));
         keys.alignment = TextAnchor.MiddleCenter;
         keys.color = new Color(0.8f, 0.8f, 0.8f, 1f);
         keys.rectTransform.sizeDelta = new Vector2(680f, 24f);
 
-        var howToButton = CreatePanelButton(parent, "WelcomeHowToButton", "How to Play", new Vector2(-220f, -494f), new Vector2(180f, 48f));
-        howToButton.onClick.AddListener(() => OpenAboutFromWelcome(highscores: false));
-        SetButtonFontSize(howToButton, 20);
+        var howToButton = CreatePanelButton(parent, "WelcomeHowToButton", "How to Play", new Vector2(-262f, -524f), new Vector2(150f, 48f));
+        howToButton.onClick.AddListener(() => OpenAboutFromWelcome(AboutContent.HowToPlayTab));
+        SetButtonFontSize(howToButton, 18);
 
-        var highscoresButton = CreatePanelButton(parent, "WelcomeHighscoresButton", "Highscores", new Vector2(-30f, -494f), new Vector2(170f, 48f));
-        highscoresButton.onClick.AddListener(() => OpenAboutFromWelcome(highscores: true));
-        SetButtonFontSize(highscoresButton, 20);
+        var highscoresButton = CreatePanelButton(parent, "WelcomeHighscoresButton", "Highscores", new Vector2(-102f, -524f), new Vector2(150f, 48f));
+        highscoresButton.onClick.AddListener(() => OpenAboutFromWelcome(AboutContent.HighscoresTab));
+        SetButtonFontSize(highscoresButton, 18);
 
-        var startButton = CreatePanelButton(parent, "WelcomeStartButton", "START", new Vector2(190f, -494f), new Vector2(220f, 48f));
+        var recordButton = CreatePanelButton(parent, "WelcomeRecordButton", "Service Record", new Vector2(63f, -524f), new Vector2(160f, 48f));
+        recordButton.onClick.AddListener(() => OpenAboutFromWelcome(AboutContent.ServiceRecordTab));
+        SetButtonFontSize(recordButton, 18);
+
+        var startButton = CreatePanelButton(parent, "WelcomeStartButton", "START", new Vector2(248f, -524f), new Vector2(190f, 48f));
         startButton.onClick.AddListener(ConfirmReadyToPlay);
         startButton.GetComponent<Image>().color = new Color(0.55f, 0.95f, 0.6f, 1f);
 
-        readySkipToggle = CreatePanelToggle(parent, "WelcomeSkipToggle", "Skip this screen on Play Again", new Vector2(0f, -560f), new Vector2(320f, 28f));
+        readySkipToggle = CreatePanelToggle(parent, "WelcomeSkipToggle", "Skip this screen on Play Again", new Vector2(0f, -590f), new Vector2(320f, 28f));
         readySkipToggle.SetIsOnWithoutNotify(PlayerPrefs.GetInt(SkipWelcomeOnPlayAgainPrefKey, 0) == 1);
         readySkipToggle.onValueChanged.AddListener(OnReadySkipNextTimeChanged);
 
@@ -529,6 +635,20 @@ public class GameManager : MonoBehaviour
         {
             label.fontSize = size;
         }
+    }
+
+    private void RefreshWelcomeRankLine()
+    {
+        if (welcomeRankLabel == null)
+        {
+            return;
+        }
+
+        var typed = welcomeNameInput != null ? welcomeNameInput.text : commanderName;
+        var name = string.IsNullOrWhiteSpace(typed) ? defaultCommanderName : typed.Trim();
+        var merit = CommanderCareer.LoadMerit(name);
+        CommanderCareer.ViewedCommander = name;
+        welcomeRankLabel.text = $"Rank: {CommanderCareer.Label(CommanderCareer.RankFor(merit))}  ·  {CommanderCareer.ProgressText(merit)}";
     }
 
     private void SetWelcomeInfo(string text)
@@ -607,9 +727,9 @@ public class GameManager : MonoBehaviour
 
     // The About window and the game menu live on the menu canvas, which draws under this panel,
     // so the panel steps aside while either is open and comes back when both close (see Update).
-    private void OpenAboutFromWelcome(bool highscores)
+    private void OpenAboutFromWelcome(int tab)
     {
-        if (readyToPlayPanel != null && GameMenuController.OpenAboutWindow(highscores))
+        if (readyToPlayPanel != null && GameMenuController.OpenAboutWindow(tab))
         {
             HideWelcomeForOverlay();
         }
@@ -681,6 +801,8 @@ public class GameManager : MonoBehaviour
                 // An empty name falls back to the default, so Start is never blocked.
                 SetCommanderName(welcomeNameInput.text, persist: true);
             }
+
+            CommanderCareer.SetActiveFromCommander(commanderName);
 
             var squad = GetComponent<SquadManager>();
             if (squad != null)
@@ -921,6 +1043,7 @@ public class GameManager : MonoBehaviour
     {
         var trimmed = string.IsNullOrWhiteSpace(name) ? defaultCommanderName : name.Trim();
         commanderName = trimmed;
+        CommanderCareer.ViewedCommander = trimmed;
 
         if (!persist)
         {
@@ -1022,9 +1145,9 @@ public class GameManager : MonoBehaviour
         {
             return new StartupPost(
                 sourceTag: "Whisper",
-                title: $"Welcome Back, Commander {commanderName}",
+                title: $"Welcome Back, {RankedName}",
                 body:
-                    $"The sky is speaking again, Commander {commanderName}.\n" +
+                    $"The sky is speaking again, {RankedName}.\n" +
                     "Signals hide intent; your choices reveal it.\n\n" +
                     "Core controls:\n" +
                     "Q W E: Strategic Priority (Coverage / Research / Response)\n" +
@@ -1038,9 +1161,9 @@ public class GameManager : MonoBehaviour
 
         return new StartupPost(
             sourceTag: "Commander",
-            title: $"Welcome, Commander {commanderName}",
+            title: $"Welcome, {RankedName}",
             body:
-                $"Welcome to X-Con U.F.O Defence, Commander {commanderName}.\n" +
+                $"Welcome to X-Con U.F.O Defence, {RankedName}.\n" +
                 "Your mission is to detect contacts, assess incidents, and choose the right response before threats escalate.\n\n" +
                 "Core controls:\n" +
                 "Q W E: Strategic Priority (Coverage / Research / Response)\n" +
@@ -1054,6 +1177,20 @@ public class GameManager : MonoBehaviour
 
     private static StartupPost BuildArchangelProtocolBriefPost(NarrativeMood mood)
     {
+        if (CommanderCareer.IsGeneral)
+        {
+            return new StartupPost(
+                sourceTag: mood == NarrativeMood.Mysterious ? "Signals" : "Intelligence",
+                title: "Archangel Protocol Brief",
+                body:
+                    "General. You have read these patterns longer than most of us have been reading them.\n" +
+                    "No doctrine today, only the board:\n" +
+                    "- Grey contacts probe and misdirect. You know their tells.\n" +
+                    "- Dark contacts bring tempo. Meet it early.\n" +
+                    "- Solo crews are rarely what they first appear.\n\n" +
+                    "The decisions are yours, as they have been for a long time.");
+        }
+
         if (mood == NarrativeMood.Mysterious)
         {
             return new StartupPost(
@@ -1094,6 +1231,8 @@ public class GameManager : MonoBehaviour
         {
             return;
         }
+
+        TryHandleMeritTestKey();
 
         var queue = BoxMessageQueue.Instance;
         if (queue == null)
@@ -1364,9 +1503,11 @@ public class GameManager : MonoBehaviour
         }
 
         var medalTier = GetMedalTier(score);
+        AwardCareerMerit(reason, score, medalTier);
         lastHighscorePlace = GameModes.IsTraining ? 0 : HighscoreTable.Submit(GameModes.Active, Difficulty.Active, new HighscoreTable.Entry
         {
             name = commanderName,
+            rank = CommanderCareer.Label(CommanderCareer.ActiveRank),
             score = score,
             medal = medalTier == MedalTier.None ? string.Empty : medalTier.ToString(),
             victory = reason == MissionEndReason.Victory,
@@ -1394,6 +1535,63 @@ public class GameManager : MonoBehaviour
         }
 
         ShowMissionEndPanel(reason, ufo, score, bestScore, isNewBest);
+    }
+
+    /// <summary>Training earns nothing. Endurance counts as survived after 10 minutes.</summary>
+    private void AwardCareerMerit(MissionEndReason reason, int score, MedalTier medalTier)
+    {
+        lastMeritEarned = 0;
+        lastRankBefore = lastRankAfter = CommanderCareer.ActiveRank;
+        lastMeritTotal = CommanderCareer.LoadMerit(commanderName);
+        if (GameModes.IsTraining)
+        {
+            return;
+        }
+
+        var survived = reason == MissionEndReason.Victory
+            || (GameModes.Active == GameMode.Endurance && missionElapsedSeconds >= CommanderCareer.EnduranceSurvivalSeconds);
+        lastMeritEarned = CommanderCareer.MeritForGame(score, (int)medalTier, survived);
+        var result = CommanderCareer.AddMerit(commanderName, lastMeritEarned);
+        lastRankBefore = result.before;
+        lastRankAfter = result.after;
+        lastMeritTotal = result.total;
+
+        CommanderCareer.RecordGame(commanderName, new CommanderCareer.GameRecord
+        {
+            mode = GameModes.Active.ToString(),
+            difficulty = Difficulty.Active.ToString(),
+            rank = CommanderCareer.Label(result.before),
+            promotedTo = result.after > result.before ? CommanderCareer.Label(result.after) : string.Empty,
+            medal = medalTier == MedalTier.None ? string.Empty : medalTier.ToString(),
+            score = score,
+            seconds = Mathf.FloorToInt(missionElapsedSeconds),
+            merit = lastMeritEarned,
+            victory = reason == MissionEndReason.Victory,
+            dateUtc = DateTime.UtcNow.ToString("o"),
+        });
+    }
+
+    /// <summary>Career lines for the mission end summary: merit, progress and any promotion.</summary>
+    private string BuildCareerSummaryLines()
+    {
+        if (GameModes.IsTraining)
+        {
+            return "\n\n<color=#9FD3FF>Training earns no merit.</color>";
+        }
+
+        var text = $"\n\n<color=#9FD3FF>Merit +{lastMeritEarned}  ·  {CommanderCareer.ProgressText(lastMeritTotal)}</color>";
+        if (lastRankAfter > lastRankBefore)
+        {
+            text += $"\n<color=#FFDB73><b>PROMOTED TO {CommanderCareer.Label(lastRankAfter).ToUpperInvariant()}</b></color>";
+            for (var r = lastRankBefore + 1; r <= lastRankAfter; r++)
+            {
+                text += $"\n<color=#FFDB73>Unlocked: {CommanderCareer.UnlockText(r)}</color>";
+            }
+
+            text += "\n<color=#9AA3AD>(from your next game)</color>";
+        }
+
+        return text;
     }
 
     private void BuildMissionHud()
@@ -1498,7 +1696,8 @@ public class GameManager : MonoBehaviour
         missionHudLabel.text =
             $"{modeTitle}{difficultySuffix}{pausedSuffix}{opsSuffix}{archangelSuffix}\n" +
             $"{timeLabel}: {minutes}:{seconds:00}  Score: {score}\n" +
-            (GameModes.IsTraining ? "<color=#9FD3FF>Training: no fail, no highscores. U = spawn contact</color>\n" : string.Empty) +
+            $"<color=#FFDB73>{RankedName}</color>\n" +
+            (GameModes.IsTraining ? "<color=#9FD3FF>Training: no fail, no highscores. U = spawn contact, M = next rank (Shift+M reset)</color>\n" : string.Empty) +
             $"Best: {bestScore}  Medal: {medalText}\n" +
             $"Priority: {currentPriority}  {progressText}\n" +
             $"Contacts: {ufo.TotalContactsSpawned}  Responses: {ufo.RespondedContactsCount}  Missed: {ufo.ExpiredResponsesCount}\n" +
@@ -1810,10 +2009,10 @@ public class GameManager : MonoBehaviour
         panelRect.sizeDelta = new Vector2(endPanelWidth, endPanelHeight);
 
         var headingText = reason == MissionEndReason.Victory
-            ? $"Mission Complete, {commanderName}"
+            ? $"Mission Complete, {RankedName}"
             : GameModes.Active == GameMode.Endurance
-                ? $"Endurance Over, {commanderName}"
-                : $"Mission Failed, {commanderName}";
+                ? $"Endurance Over, {RankedName}"
+                : $"Mission Failed, {RankedName}";
         var heading = CreatePanelLabel(missionEndPanel.transform, "Heading", headingText, 34, new Vector2(0f, -22f));
         heading.alignment = TextAnchor.MiddleCenter;
         heading.rectTransform.sizeDelta = new Vector2(endPanelWidth - 40f, 48f);
@@ -1876,7 +2075,7 @@ public class GameManager : MonoBehaviour
 
         if (ufo == null)
         {
-            return $"{resultLine}\n\nTime: {elapsedMinutes}:{elapsedSecondsPart:00}\nScore: {score}\nMedal: {medalText}\nBest: {bestScore}";
+            return $"{resultLine}\n\nTime: {elapsedMinutes}:{elapsedSecondsPart:00}\nScore: {score}\nMedal: {medalText}\nBest: {bestScore}{BuildCareerSummaryLines()}";
         }
 
         var responsePoints = ufo.RespondedContactsCount * responseScoreWeight;
@@ -1893,7 +2092,7 @@ public class GameManager : MonoBehaviour
         }
 
         var muleLines = BuildMuleBreakdownLines(ufo);
-        return $"{resultLine}\n\nMode: {GameModes.Label(GameModes.Active)}  Difficulty: {Difficulty.ActivePreset.Label}  Time: {elapsedMinutes}:{elapsedSecondsPart:00}\nContacts: {ufo.TotalContactsSpawned}  Responses: {ufo.RespondedContactsCount}  Missed: {ufo.ExpiredResponsesCount}\nEducation: {Mathf.RoundToInt(ufo.Education)}  PermitRisk: {Mathf.RoundToInt(ufo.PermitRisk)}\n\nScore Breakdown:\n<color=#8CFF8C>+ Responses: {responsePoints}</color>  <color=#8CFF8C>+ Coverage: {coveragePoints}</color>\n<color=#8CFF8C>+ Education: {educationPoints}</color>  <color=#8CFF8C>+ Survival: {survivalBonus}</color>\n<color=#FF9B9B>- Missed: {missedPenalty}</color>  <color=#FF9B9B>- Risk: {riskPenalty}</color>{muleLines}{BuildDifficultyBreakdownLine()}\n\nScore: {score}\nMedal: {medalText}\nBest: {bestScore}{bestSuffix}";
+        return $"{resultLine}\n\nMode: {GameModes.Label(GameModes.Active)}  Difficulty: {Difficulty.ActivePreset.Label}  Time: {elapsedMinutes}:{elapsedSecondsPart:00}\nContacts: {ufo.TotalContactsSpawned}  Responses: {ufo.RespondedContactsCount}  Missed: {ufo.ExpiredResponsesCount}\nEducation: {Mathf.RoundToInt(ufo.Education)}  PermitRisk: {Mathf.RoundToInt(ufo.PermitRisk)}\n\nScore Breakdown:\n<color=#8CFF8C>+ Responses: {responsePoints}</color>  <color=#8CFF8C>+ Coverage: {coveragePoints}</color>\n<color=#8CFF8C>+ Education: {educationPoints}</color>  <color=#8CFF8C>+ Survival: {survivalBonus}</color>\n<color=#FF9B9B>- Missed: {missedPenalty}</color>  <color=#FF9B9B>- Risk: {riskPenalty}</color>{muleLines}{BuildDifficultyBreakdownLine()}\n\nScore: {score}\nMedal: {medalText}\nBest: {bestScore}{bestSuffix}{BuildCareerSummaryLines()}";
     }
 
     private static Text CreatePanelLabel(Transform parent, string name, string content, int fontSize, Vector2 anchoredPosition)

@@ -75,7 +75,7 @@ public sealed class AboutPanel : MonoBehaviour
         // Tabs.
         var tabs = AboutContent.Tabs;
         tabImages = new Image[tabs.Length];
-        const float tabWidth = 200f;
+        const float tabWidth = 168f;
         const float tabGap = 10f;
         var startX = -((tabs.Length * tabWidth) + ((tabs.Length - 1) * tabGap)) / 2f + tabWidth / 2f;
         for (var i = 0; i < tabs.Length; i++)
@@ -270,7 +270,10 @@ public sealed class AboutPanel : MonoBehaviour
             var medal = string.IsNullOrEmpty(e.medal) ? string.Empty : $"  ·  <color={MedalColor(e.medal)}>{e.medal}</color>";
             var failed = e.victory ? string.Empty : "  ·  <color=#FF9B9B>failed</color>";
             var score = e.score.ToString("N0", CultureInfo.InvariantCulture);
-            sb.Append($"<b>{i + 1}.</b>  {name}\n");
+            var rankPrefix = string.IsNullOrEmpty(e.rank) || !Enum.TryParse(e.rank, out CommanderRank held)
+                ? string.Empty
+                : $"<color=#FFDB73>{CommanderCareer.ShortLabel(held)}</color> ";
+            sb.Append($"<b>{i + 1}.</b>  {rankPrefix}{name}\n");
             if (mode == GameMode.Endurance)
             {
                 // Endurance always ends in failure; time held is the headline.
@@ -387,9 +390,132 @@ public static class AboutContent
         new("Game Concepts", Concepts),
         new("Coming Later", ComingLater),
         new("Highscores", () => string.Empty), // Drawn by AboutPanel as three columns.
+        new("Service Record", ServiceRecord),
     };
 
+    public const int HowToPlayTab = 1;
     public const int HighscoresTab = 4;
+    public const int ServiceRecordTab = 5;
+
+    private static string ServiceRecord()
+    {
+        var name = CommanderCareer.ViewedCommander;
+        var merit = CommanderCareer.LoadMerit(name);
+        var rank = CommanderCareer.RankFor(merit);
+        var record = CommanderCareer.LoadRecord(name);
+        var sb = new StringBuilder();
+
+        sb.Append($"<size=34><b><color=#FFDB73>{CommanderCareer.Label(rank)}</color> {Safe(name)}</b></size>\n");
+        sb.Append($"{RankBar(merit, rank)}  {CommanderCareer.ProgressText(merit)}\n");
+        if (!CommanderCareer.IsTopRank(rank))
+        {
+            var next = CommanderCareer.Next(rank);
+            sb.Append($"<color=#9AA3AD>Next: {CommanderCareer.Label(next)}  —  {CommanderCareer.UnlockText(next)}</color>\n");
+        }
+
+        sb.Append($"\n{Sub}Bonuses in effect{SubEnd}\n");
+        if (rank == CommanderRank.Recruit)
+        {
+            sb.Append("<color=#9AA3AD>None yet. Earn merit in Mission or Endurance games.</color>\n");
+        }
+
+        for (var r = CommanderRank.Corporal; r <= rank; r++)
+        {
+            sb.Append($"  •  <b>{CommanderCareer.Label(r)}</b>: {CommanderCareer.UnlockText(r)}\n");
+        }
+
+        sb.Append($"\n{Sub}Statistics{SubEnd}\n");
+        if (record.GamesPlayed == 0)
+        {
+            sb.Append("<color=#9AA3AD>No games on record. Finished Mission and Endurance games are recorded here; Training is not.</color>\n");
+        }
+        else
+        {
+            sb.Append($"Games played: <b>{record.GamesPlayed}</b>   (Mission {record.missionGames}  ·  Endurance {record.enduranceGames})\n");
+            if (record.missionGames > 0)
+            {
+                sb.Append($"Missions won: <b>{record.missionWins} / {record.missionGames}</b>   ·   Best Mission score: <b>{record.bestMissionScore.ToString("N0", CultureInfo.InvariantCulture)}</b>\n");
+            }
+
+            if (record.enduranceGames > 0)
+            {
+                sb.Append($"Longest Endurance hold: <b>{Clock(record.bestEnduranceSeconds)}</b>\n");
+            }
+
+            sb.Append($"Medals: <color=#FFD34D>Gold {record.gold}</color>  ·  <color=#D7DEE6>Silver {record.silver}</color>  ·  <color=#E0A060>Bronze {record.bronze}</color>\n");
+            sb.Append($"Promotions: <b>{record.promotions}</b>   ·   Time in command: <b>{Duration(record.totalSeconds)}</b>");
+            sb.Append(string.IsNullOrEmpty(record.firstGameUtc) ? "\n" : $"   ·   Serving since {ShortDate(record.firstGameUtc)}\n");
+
+            sb.Append($"\n{Sub}Recent operations{SubEnd}\n");
+            foreach (var game in record.recent)
+            {
+                sb.Append(RecentLine(game));
+            }
+        }
+
+        var roster = CommanderCareer.LoadRoster();
+        roster.RemoveAll(n => string.Equals(n.Trim(), name.Trim(), StringComparison.OrdinalIgnoreCase));
+        if (roster.Count > 0)
+        {
+            sb.Append($"\n{Sub}Other commanders on this device{SubEnd}\n");
+            foreach (var other in roster)
+            {
+                var otherMerit = CommanderCareer.LoadMerit(other);
+                sb.Append($"  •  <color=#FFDB73>{CommanderCareer.Label(CommanderCareer.RankFor(otherMerit))}</color> {Safe(other)}  <color=#9AA3AD>{otherMerit.ToString("N0", CultureInfo.InvariantCulture)} merit</color>\n");
+            }
+
+            sb.Append("<color=#9AA3AD>Type a name on the welcome screen to play as that commander.</color>\n");
+        }
+
+        return sb.ToString();
+    }
+
+    private static string RecentLine(CommanderCareer.GameRecord game)
+    {
+        var mode = Enum.TryParse(game.mode, out GameMode m) ? GameModes.Label(m) : game.mode;
+        var level = Enum.TryParse(game.difficulty, out DifficultyLevel d) ? Difficulty.For(d).Label : game.difficulty;
+        var isEndurance = game.mode == nameof(GameMode.Endurance);
+        var result = isEndurance
+            ? $"held <b>{Clock(game.seconds)}</b>"
+            : game.victory ? "<color=#8CFF8C>won</color>" : "<color=#FF9B9B>failed</color>";
+        var medal = string.IsNullOrEmpty(game.medal) ? string.Empty : $"  ·  {MedalTag(game.medal)}";
+        var promoted = string.IsNullOrEmpty(game.promotedTo) ? string.Empty : $"  ·  <color=#FFDB73><b>promoted to {game.promotedTo}</b></color>";
+        return $"  <color=#9AA3AD>{ShortDate(game.dateUtc)}</color>  {mode}, {level}  ·  {result}  ·  {game.score.ToString("N0", CultureInfo.InvariantCulture)} pts{medal}  ·  <color=#9FD3FF>+{game.merit} merit</color>{promoted}\n";
+    }
+
+    private static string MedalTag(string medal) => medal switch
+    {
+        "Gold" => "<color=#FFD34D>Gold</color>",
+        "Silver" => "<color=#D7DEE6>Silver</color>",
+        "Bronze" => "<color=#E0A060>Bronze</color>",
+        _ => medal,
+    };
+
+    /// <summary>A text progress bar towards the next rank (full at top rank).</summary>
+    private static string RankBar(int merit, CommanderRank rank)
+    {
+        const int Segments = 30;
+        var filled = Segments;
+        if (!CommanderCareer.IsTopRank(rank))
+        {
+            var from = CommanderCareer.MeritNeeded(rank);
+            var to = CommanderCareer.MeritNeeded(CommanderCareer.Next(rank));
+            filled = Mathf.Clamp(Mathf.FloorToInt(Segments * (merit - from) / (float)Mathf.Max(1, to - from)), 0, Segments);
+        }
+
+        return $"<b><color=#FFDB73>{new string('|', filled)}</color><color=#3A4350>{new string('|', Segments - filled)}</color></b>";
+    }
+
+    private static string Safe(string name) => string.IsNullOrWhiteSpace(name) ? "Commander" : name.Trim().Replace('<', '(').Replace('>', ')');
+
+    private static string Clock(int seconds) => $"{seconds / 60}:{seconds % 60:00}";
+
+    private static string Duration(int seconds) => seconds >= 3600 ? $"{seconds / 3600} h {seconds % 3600 / 60} min" : $"{seconds / 60} min";
+
+    private static string ShortDate(string isoUtc) =>
+        DateTime.TryParse(isoUtc, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var date)
+            ? date.ToLocalTime().ToString("d MMM yyyy", CultureInfo.InvariantCulture)
+            : "—";
 
     private static string About() =>
         $"<size=34><b>{Application.productName}</b></size>\n" +
@@ -442,17 +568,39 @@ public static class AboutContent
         "<b>L</b>   Change the squad kit (Standard / Hazmat / Heavy / Recon)\n" +
         "<b>Esc</b>   Close the current message; press again for the menu\n" +
         "<b>Menu  Leave Fullscreen</b>   Exit fullscreen in the browser (or hold Esc)\n" +
-        "<b>U</b>   Call in a contact (Training only)\n\n" +
+        "<b>U</b>   Call in a contact (Training only)\n" +
+        "<b>M</b>   Jump to the next rank, to try its bonus; <b>Shift+M</b> resets your career (Training only)\n\n" +
         $"{Head}Score and medals{HeadEnd}\n" +
         "You score for answered contacts, coverage, Education and every second you survive. " +
         "Missed contacts and Permit Risk cost points. Bronze, Silver and Gold medals unlock at " +
         "higher scores; the HUD shows the next one. Harder difficulties multiply your score. " +
         "The Highscores list keeps your top 10 for each mode and difficulty.\n\n" +
+        CareerSection() +
         $"{Head}Tips{HeadEnd}\n" +
         "  •  Read the Analysis report before you answer: the segment and intent tell you a lot.\n" +
         "  •  Track when you are unsure. Intercept when behaviour turns hostile. Dispatch when civilians are at risk.\n" +
         "  •  Watch the 'Archangel Protocol Brief' posts for clues about intent.\n" +
         "  •  Clean up hazard sites quickly: they raise Permit Risk every minute they stay open.";
+
+    private static string CareerSection()
+    {
+        var sb = new StringBuilder();
+        sb.Append($"{Head}Rank{HeadEnd}\n");
+        sb.Append("Every Mission or Endurance game earns <b>merit</b>: your score ÷ 10, plus ");
+        sb.Append($"{CommanderCareer.BronzeBonus} / {CommanderCareer.SilverBonus} / {CommanderCareer.GoldBonus} for a Bronze / Silver / Gold medal ");
+        sb.Append($"and {CommanderCareer.SurvivalBonus} for surviving (in Endurance: holding {Mathf.RoundToInt(CommanderCareer.EnduranceSurvivalSeconds / 60f)} minutes). ");
+        sb.Append("Training earns none. Each commander name has its own career, and a new rank applies from the next game. ");
+        sb.Append("The <b>Service Record</b> tab shows your rank, medals and recent games.\n");
+        for (var r = CommanderRank.Recruit; r <= CommanderRank.General; r++)
+        {
+            var unlock = CommanderCareer.UnlockText(r);
+            sb.Append($"<b>{CommanderCareer.Label(r)}</b>  {CommanderCareer.MeritNeeded(r):N0}");
+            sb.Append(string.IsNullOrEmpty(unlock) ? "\n" : $"  —  {unlock}\n");
+        }
+
+        sb.Append("\n");
+        return sb.ToString();
+    }
 
     private static string Concepts() =>
         $"{Head}Who is out there{HeadEnd}\n" +

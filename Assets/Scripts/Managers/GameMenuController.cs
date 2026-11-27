@@ -48,23 +48,15 @@ public class GameMenuController : MonoBehaviour
 
     public static bool IsAboutOpen => instance != null && instance.aboutPanel != null && instance.aboutPanel.IsOpen;
 
-    /// <summary>Opens How to Play (or Highscores) without the menu, e.g. from the welcome screen.</summary>
-    public static bool OpenAboutWindow(bool highscores)
+    /// <summary>Opens the About window on a tab (see <see cref="AboutContent"/>) without the menu, e.g. from the welcome screen.</summary>
+    public static bool OpenAboutWindow(int tab)
     {
         if (instance == null || instance.aboutPanel == null)
         {
             return false;
         }
 
-        if (highscores)
-        {
-            instance.aboutPanel.OpenHighscores();
-        }
-        else
-        {
-            instance.aboutPanel.Open();
-        }
-
+        instance.aboutPanel.Open(tab);
         return true;
     }
     public static bool IsPaused { get; private set; }

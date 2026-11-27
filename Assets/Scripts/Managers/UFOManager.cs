@@ -240,6 +240,7 @@ public class UFOManager : MonoBehaviour
     private int pendingContactId;
     private Vector3 pendingContactPosition;
     private float pendingContactBeganAt;
+    private bool secondChanceUsed; // Colonel rank bonus, once per game.
     private bool hasPendingResponse;
     private int pendingLastCountdownSeconds = -1;
     private bool pendingResponseShownPaused;
@@ -858,7 +859,8 @@ public class UFOManager : MonoBehaviour
         };
 
         return Mathf.Max(1f, responseChoiceTimeoutSeconds * mult * Difficulty.ActivePreset.ResponseTimeoutMultiplier
-                             * GameModes.EnduranceTimeoutMultiplier(GetMissionElapsedSeconds()));
+                             * GameModes.EnduranceTimeoutMultiplier(GetMissionElapsedSeconds())
+                             * CommanderCareer.ResponseWindowMultiplier);
     }
 
     private static float GetMissionElapsedSeconds() => GameManager.Instance != null ? GameManager.Instance.MissionElapsedSeconds : 0f;
@@ -1356,6 +1358,24 @@ public class UFOManager : MonoBehaviour
     {
         if (!hasPendingResponse)
         {
+            return;
+        }
+
+        // Colonel and up: the first contact that would be missed gets one more answer window.
+        if (CommanderCareer.HasSecondChance && !secondChanceUsed)
+        {
+            secondChanceUsed = true;
+            pendingContactBeganAt = Time.realtimeSinceStartup;
+            pendingLastCountdownSeconds = -1;
+            RefreshResponseChoiceCountdownIfNeeded();
+            var chanceQueue = BoxMessageQueue.Instance != null ? BoxMessageQueue.Instance : UnityEngine.Object.FindAnyObjectByType<BoxMessageQueue>();
+            chanceQueue?.Publish(new BoxMessage(
+                triggerKey: $"ufo/second_chance/{pendingContactId}",
+                channel: BoxChannel.Info,
+                severity: BoxSeverity.Warn,
+                sourceTag: "Operations",
+                title: "Second Chance",
+                body: $"Contact #{pendingContactId}\nOn your authority, {CommanderCareer.Label(CommanderCareer.ActiveRank)}, the contact is held for one more answer window.\nThis can happen once per game."));
             return;
         }
 
@@ -2697,6 +2717,12 @@ public class UFOManager : MonoBehaviour
                    BuildSquadKitTip(cargo.Hazard, hazardKnown: true);
         }
 
+        if (CommanderCareer.KnowsMuleHazard)
+        {
+            return $"Cargo: UNKNOWN. Hazard class (your read, {CommanderCareer.Label(CommanderCareer.ActiveRank)}): {MuleCargoRules.HazardLabel(cargo.Hazard)}.\n" +
+                   BuildSquadKitTip(cargo.Hazard, hazardKnown: true);
+        }
+
         return "Cargo: UNKNOWN. Could be harmless, toxic, or worse.\n" + BuildSquadKitTip(cargo.Hazard, hazardKnown: false);
     }
 
@@ -2767,6 +2793,12 @@ public class UFOManager : MonoBehaviour
     public void AddEducationFromHazard(float delta)
     {
         ApplyEducationDelta(delta);
+    }
+
+    /// <summary>Rank bonus at the start of a new game; not scaled by the strategic priority.</summary>
+    public void AddStartingEducation(float amount)
+    {
+        education = Mathf.Clamp(education + Mathf.Max(0f, amount), 0f, 100f);
     }
 
     [ContextMenu("Debug/Incident: Mule (Random Cargo)")]

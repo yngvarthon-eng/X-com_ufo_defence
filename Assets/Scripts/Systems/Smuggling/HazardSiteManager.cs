@@ -23,7 +23,7 @@ namespace XCon.Smuggling
         };
 
         /// <summary>How long the hazmat team needs on site.</summary>
-        public static float ContainmentSeconds(CargoHazard hazard) => hazard switch
+        public static float ContainmentSeconds(CargoHazard hazard) => CommanderCareer.HazmatTimeMultiplier * hazard switch
         {
             CargoHazard.Chemical => 30f,
             CargoHazard.Toxic => 45f,

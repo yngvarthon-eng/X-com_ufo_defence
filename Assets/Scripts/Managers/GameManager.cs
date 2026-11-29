@@ -41,7 +41,8 @@ public class GameManager : MonoBehaviour
     private const string IntroMoodPrefKey = "xcon.intro.moodIndex";
     private const string AutoLoadPriorityPrefKey = "xcon.save.autoload.priority";
     public const string AutoLoadStatePrefKey = "xcon.save.autoload.state";
-    private static string BestScorePrefKey => Difficulty.BestScorePrefKey(Difficulty.Active) + GameModes.KeySuffix(GameModes.Active);
+    private static string BestScorePrefKey => Difficulty.BestScorePrefKey(Difficulty.Active) + GameModes.KeySuffix(GameModes.Active)
+        + (GameModes.Active == GameMode.Mission ? MissionLength.KeySuffix(MissionLength.Active) : string.Empty);
     private const string CommanderNamePrefKey = "xcon.player.commanderName";
     private const string SkipReadyScreenOncePrefKey = "xcon.startup.skipReadyScreenOnce"; // Old one-shot skip; cleared on start.
     private const string SkipWelcomeOnPlayAgainPrefKey = "xcon.startup.skipWelcomeOnPlayAgain";
@@ -91,7 +92,7 @@ public class GameManager : MonoBehaviour
     [SerializeField] private bool enableConsecutiveExpireFail = true;
 
     // Endurance and Training have no clock: the mission never ends in victory.
-    private static float missionDurationSeconds => GameModes.HasTimeLimit ? Difficulty.ActivePreset.MissionDurationSeconds : float.PositiveInfinity;
+    private static float missionDurationSeconds => GameModes.HasTimeLimit ? MissionLength.ActiveSeconds : float.PositiveInfinity;
     private static int consecutiveExpireFailThreshold => Mathf.Max(1, Difficulty.ActivePreset.ConsecutiveExpireFailThreshold);
 
     [Header("Narrative")]
@@ -138,6 +139,7 @@ public class GameManager : MonoBehaviour
     private Button readyModeButton;
     private InputField welcomeNameInput;
     private Button welcomeKitButton;
+    private Button welcomeLengthButton;
     private Button welcomeFocusButton;
     private Button welcomeMapButton;
     private Text welcomeInfoLabel;
@@ -279,6 +281,7 @@ public class GameManager : MonoBehaviour
         ResetRuntimeSessionState();
         Difficulty.LockForMission();
         GameModes.LockForMission();
+        MissionLength.LockForMission();
         EnsureMissionConfigIsValid();
 
         // Ensure the research system exists so other systems can call it.
@@ -537,7 +540,7 @@ public class GameManager : MonoBehaviour
         panelRect.anchorMax = new Vector2(0.5f, 0f);
         panelRect.pivot = new Vector2(0.5f, 0f);
         panelRect.anchoredPosition = new Vector2(0f, 30f);
-        panelRect.sizeDelta = new Vector2(720f, 684f);
+        panelRect.sizeDelta = new Vector2(720f, 734f);
 
         var parent = readyToPlayPanel.transform;
 
@@ -575,23 +578,26 @@ public class GameManager : MonoBehaviour
         CreateWelcomeRowLabel(parent, "Difficulty", firstRowY - RankLineGap - rowStep * 2f);
         readyDifficultyButton = CreateWelcomeRowButton(parent, "WelcomeDifficultyButton", firstRowY - RankLineGap - rowStep * 2f, CycleDifficultyOnReadyPanel);
 
-        CreateWelcomeRowLabel(parent, "Squad kit", firstRowY - RankLineGap - rowStep * 3f);
-        welcomeKitButton = CreateWelcomeRowButton(parent, "WelcomeKitButton", firstRowY - RankLineGap - rowStep * 3f, CycleKitOnReadyPanel);
+        CreateWelcomeRowLabel(parent, "Mission length", firstRowY - RankLineGap - rowStep * 3f);
+        welcomeLengthButton = CreateWelcomeRowButton(parent, "WelcomeLengthButton", firstRowY - RankLineGap - rowStep * 3f, CycleLengthOnReadyPanel);
 
-        CreateWelcomeRowLabel(parent, "Starting focus", firstRowY - RankLineGap - rowStep * 4f);
-        welcomeFocusButton = CreateWelcomeRowButton(parent, "WelcomeFocusButton", firstRowY - RankLineGap - rowStep * 4f, CycleFocusOnReadyPanel);
+        CreateWelcomeRowLabel(parent, "Squad kit", firstRowY - RankLineGap - rowStep * 4f);
+        welcomeKitButton = CreateWelcomeRowButton(parent, "WelcomeKitButton", firstRowY - RankLineGap - rowStep * 4f, CycleKitOnReadyPanel);
 
-        CreateWelcomeRowLabel(parent, "Map style", firstRowY - RankLineGap - rowStep * 5f);
-        welcomeMapButton = CreateWelcomeRowButton(parent, "WelcomeMapButton", firstRowY - RankLineGap - rowStep * 5f, CycleMapOnReadyPanel);
+        CreateWelcomeRowLabel(parent, "Starting focus", firstRowY - RankLineGap - rowStep * 5f);
+        welcomeFocusButton = CreateWelcomeRowButton(parent, "WelcomeFocusButton", firstRowY - RankLineGap - rowStep * 5f, CycleFocusOnReadyPanel);
+
+        CreateWelcomeRowLabel(parent, "Map style", firstRowY - RankLineGap - rowStep * 6f);
+        welcomeMapButton = CreateWelcomeRowButton(parent, "WelcomeMapButton", firstRowY - RankLineGap - rowStep * 6f, CycleMapOnReadyPanel);
 
         // Explains whichever choice was changed last, so each option says what it does.
-        welcomeInfoLabel = CreatePanelLabel(parent, "WelcomeInfo", string.Empty, 17, new Vector2(0f, -440f));
+        welcomeInfoLabel = CreatePanelLabel(parent, "WelcomeInfo", string.Empty, 17, new Vector2(0f, -490f));
         welcomeInfoLabel.alignment = TextAnchor.MiddleCenter;
         welcomeInfoLabel.color = new Color(0.55f, 0.9f, 1f, 1f);
         welcomeInfoLabel.rectTransform.sizeDelta = new Vector2(660f, 44f);
 
         var keys = CreatePanelLabel(parent, "WelcomeKeys",
-            "In game:  1-4 respond  ·  Q W E priority  ·  L kit  ·  H hazmat  ·  R recovery  ·  Esc menu", 16, new Vector2(0f, -488f));
+            "In game:  1-4 respond  ·  Q W E priority  ·  L kit  ·  H hazmat  ·  R recovery  ·  Esc menu", 16, new Vector2(0f, -538f));
         keys.alignment = TextAnchor.MiddleCenter;
         keys.color = new Color(0.8f, 0.8f, 0.8f, 1f);
         keys.rectTransform.sizeDelta = new Vector2(680f, 24f);
@@ -600,29 +606,29 @@ public class GameManager : MonoBehaviour
         var recovery = CreatePanelLabel(parent, "WelcomeRecovery",
             "<b>R  Recovery:</b> a shot-down alien craft can crash intact. Press R to send the team\n" +
             $"before salvagers get it: +{XCon.Recovery.CrashSiteRules.RecoveredScore} and Education, or lose it: -{XCon.Recovery.CrashSiteRules.LostScorePenalty} and Permit Risk.",
-            15, new Vector2(0f, -514f));
+            15, new Vector2(0f, -564f));
         recovery.alignment = TextAnchor.MiddleCenter;
         recovery.supportRichText = true;
         recovery.color = new Color(0.45f, 0.85f, 1f, 1f);
         recovery.rectTransform.sizeDelta = new Vector2(680f, 40f);
 
-        var howToButton = CreatePanelButton(parent, "WelcomeHowToButton", "How to Play", new Vector2(-262f, -568f), new Vector2(150f, 48f));
+        var howToButton = CreatePanelButton(parent, "WelcomeHowToButton", "How to Play", new Vector2(-262f, -618f), new Vector2(150f, 48f));
         howToButton.onClick.AddListener(() => OpenAboutFromWelcome(AboutContent.HowToPlayTab));
         SetButtonFontSize(howToButton, 18);
 
-        var highscoresButton = CreatePanelButton(parent, "WelcomeHighscoresButton", "Highscores", new Vector2(-102f, -568f), new Vector2(150f, 48f));
+        var highscoresButton = CreatePanelButton(parent, "WelcomeHighscoresButton", "Highscores", new Vector2(-102f, -618f), new Vector2(150f, 48f));
         highscoresButton.onClick.AddListener(() => OpenAboutFromWelcome(AboutContent.HighscoresTab));
         SetButtonFontSize(highscoresButton, 18);
 
-        var recordButton = CreatePanelButton(parent, "WelcomeRecordButton", "Service Record", new Vector2(63f, -568f), new Vector2(160f, 48f));
+        var recordButton = CreatePanelButton(parent, "WelcomeRecordButton", "Service Record", new Vector2(63f, -618f), new Vector2(160f, 48f));
         recordButton.onClick.AddListener(() => OpenAboutFromWelcome(AboutContent.ServiceRecordTab));
         SetButtonFontSize(recordButton, 18);
 
-        var startButton = CreatePanelButton(parent, "WelcomeStartButton", "START", new Vector2(248f, -568f), new Vector2(190f, 48f));
+        var startButton = CreatePanelButton(parent, "WelcomeStartButton", "START", new Vector2(248f, -618f), new Vector2(190f, 48f));
         startButton.onClick.AddListener(ConfirmReadyToPlay);
         startButton.GetComponent<Image>().color = new Color(0.55f, 0.95f, 0.6f, 1f);
 
-        readySkipToggle = CreatePanelToggle(parent, "WelcomeSkipToggle", "Skip this screen on Play Again", new Vector2(0f, -634f), new Vector2(320f, 28f));
+        readySkipToggle = CreatePanelToggle(parent, "WelcomeSkipToggle", "Skip this screen on Play Again", new Vector2(0f, -684f), new Vector2(320f, 28f));
         readySkipToggle.SetIsOnWithoutNotify(PlayerPrefs.GetInt(SkipWelcomeOnPlayAgainPrefKey, 0) == 1);
         readySkipToggle.onValueChanged.AddListener(OnReadySkipNextTimeChanged);
 
@@ -683,9 +689,14 @@ public class GameManager : MonoBehaviour
     {
         var preset = Difficulty.ActivePreset;
         SetButtonLabel(readyModeButton, $"{GameModes.Label(GameModes.Active)}  ›");
-        SetButtonLabel(readyDifficultyButton, GameModes.HasTimeLimit
-            ? $"{preset.Label}  ({Mathf.RoundToInt(preset.MissionDurationSeconds / 60f)} min)  ›"
-            : $"{preset.Label}  ›");
+        SetButtonLabel(readyDifficultyButton, $"{preset.Label}  ›");
+        SetButtonLabel(welcomeLengthButton, GameModes.HasTimeLimit
+            ? $"{MissionLength.Label(MissionLength.Active, Difficulty.Active)}  ›"
+            : "No clock in this mode");
+        if (welcomeLengthButton != null)
+        {
+            welcomeLengthButton.interactable = GameModes.HasTimeLimit;
+        }
         SetButtonLabel(welcomeKitButton, $"{SquadLoadoutRules.Label(welcomeKit)}  ›");
         SetButtonLabel(welcomeFocusButton, $"{currentPriority}  ›");
         SetButtonLabel(welcomeMapButton, $"{GameMenuController.MapStyleLabel(GameMenuController.CurrentMapStyleIndex())}  ›");
@@ -718,6 +729,18 @@ public class GameManager : MonoBehaviour
         RefreshMissionHud();
         var preset = Difficulty.ActivePreset;
         SetWelcomeInfo($"Difficulty: {preset.Label}. Score x{preset.ScoreMultiplier:0.##}.");
+    }
+
+    private void CycleLengthOnReadyPanel()
+    {
+        MissionLength.SetSelected(MissionLength.Next(MissionLength.Active));
+        MissionLength.LockForMission();
+        bestScore = PlayerPrefs.GetInt(BestScorePrefKey, 0);
+        RefreshWelcomeLabels();
+        RefreshMissionHud();
+        SetWelcomeInfo(MissionLength.Active == MissionLengthOption.Standard
+            ? "Mission length: the difficulty's standard length."
+            : $"{MissionLength.MinutesFor(MissionLength.Active, Difficulty.Active)} min. Contacts slowly speed up after the standard length.\nMedals need higher scores; long games have their own highscores.");
     }
 
     private void CycleKitOnReadyPanel()
@@ -1526,7 +1549,7 @@ public class GameManager : MonoBehaviour
 
         var medalTier = GetMedalTier(score);
         AwardCareerMerit(reason, ufo, score, medalTier);
-        lastHighscorePlace = GameModes.IsTraining ? 0 : HighscoreTable.Submit(GameModes.Active, Difficulty.Active, new HighscoreTable.Entry
+        lastHighscorePlace = GameModes.IsTraining ? 0 : HighscoreTable.Submit(GameModes.Active, Difficulty.Active, MissionLength.Active, new HighscoreTable.Entry
         {
             name = commanderName,
             rank = CommanderCareer.Label(CommanderCareer.ActiveRank),
@@ -1608,6 +1631,7 @@ public class GameManager : MonoBehaviour
         {
             mode = GameModes.Active.ToString(),
             difficulty = Difficulty.Active.ToString(),
+            minutes = GameModes.Active == GameMode.Mission ? Mathf.RoundToInt(missionDurationSeconds / 60f) : 0,
             rank = CommanderCareer.Label(result.before),
             promotedTo = result.after > result.before ? CommanderCareer.Label(result.after) : string.Empty,
             medal = medalTier == MedalTier.None ? string.Empty : medalTier.ToString(),
@@ -1722,9 +1746,9 @@ public class GameManager : MonoBehaviour
         var medalTier = GetMedalTier(score);
         var nextMedalTarget = medalTier switch
         {
-            MedalTier.None => bronzeScoreThreshold,
-            MedalTier.Bronze => silverScoreThreshold,
-            MedalTier.Silver => goldScoreThreshold,
+            MedalTier.None => ScaledMedalThreshold(bronzeScoreThreshold),
+            MedalTier.Bronze => ScaledMedalThreshold(silverScoreThreshold),
+            MedalTier.Silver => ScaledMedalThreshold(goldScoreThreshold),
             _ => -1,
         };
 
@@ -1989,19 +2013,22 @@ public class GameManager : MonoBehaviour
         return ApplyDifficultyScoreMultiplier(rawScore);
     }
 
+    /// <summary>Longer missions need proportionally higher scores for each medal.</summary>
+    private static int ScaledMedalThreshold(int threshold) => Mathf.RoundToInt(threshold * MissionLength.MedalScale);
+
     private MedalTier GetMedalTier(int score)
     {
-        if (score >= goldScoreThreshold)
+        if (score >= ScaledMedalThreshold(goldScoreThreshold))
         {
             return MedalTier.Gold;
         }
 
-        if (score >= silverScoreThreshold)
+        if (score >= ScaledMedalThreshold(silverScoreThreshold))
         {
             return MedalTier.Silver;
         }
 
-        if (score >= bronzeScoreThreshold)
+        if (score >= ScaledMedalThreshold(bronzeScoreThreshold))
         {
             return MedalTier.Bronze;
         }

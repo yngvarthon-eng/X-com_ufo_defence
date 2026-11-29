@@ -39,6 +39,7 @@ public class GameMenuController : MonoBehaviour
         public int squadExposures;
         public string difficulty; // Enum name; missing in older saves, which keeps the current choice.
         public string mode;       // GameMode name; missing in older saves (= Mission).
+        public string missionLength; // MissionLengthOption name; missing in older saves (= Standard).
         public string commanderName;
         public string savedAtUtc;
     }
@@ -503,6 +504,7 @@ public class GameMenuController : MonoBehaviour
             squadExposures = SquadManager.Instance != null ? SquadManager.Instance.Exposures : 0,
             difficulty = Difficulty.Active.ToString(),
             mode = GameModes.Active.ToString(),
+            missionLength = MissionLength.Active.ToString(),
             commanderName = manager != null ? manager.CommanderName : string.Empty,
             savedAtUtc = DateTime.UtcNow.ToString("O")
         };
@@ -540,6 +542,7 @@ public class GameMenuController : MonoBehaviour
         }
 
         GameModes.SetSelected(Enum.TryParse<GameMode>(data.mode, out var savedMode) ? savedMode : GameMode.Mission);
+        MissionLength.SetSelected(MissionLength.TryParse(data.missionLength, out var savedLength) ? savedLength : MissionLengthOption.Standard);
 
         PlayerPrefs.SetInt(AutoLoadPriorityPrefKey, data.priority);
         PlayerPrefs.SetInt(MapStylePrefKey, data.mapStyleIndex);

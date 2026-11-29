@@ -19,9 +19,18 @@ public sealed class AboutPanel : MonoBehaviour
     private Image[] tabImages;
     private GameObject highscoreView;
     private Text[] highscoreColumns;
-    private GameMode highscoreMode = GameMode.Mission;
+    private int highscoreListIndex;
     private Image[] highscoreModeImages;
-    private static readonly GameMode[] HighscoreModes = { GameMode.Mission, GameMode.Endurance };
+
+    // One button per highscore list: Mission at each length, then Endurance.
+    private static readonly (GameMode mode, MissionLengthOption length, string label)[] HighscoreLists =
+    {
+        (GameMode.Mission, MissionLengthOption.Standard, "Mission"),
+        (GameMode.Mission, MissionLengthOption.Min30, "Mission 30"),
+        (GameMode.Mission, MissionLengthOption.Min45, "Mission 45"),
+        (GameMode.Mission, MissionLengthOption.Min60, "Mission 60"),
+        (GameMode.Endurance, MissionLengthOption.Standard, "Endurance"),
+    };
 
     public bool IsOpen => root != null && root.activeSelf;
 
@@ -167,7 +176,10 @@ public sealed class AboutPanel : MonoBehaviour
         if (isHighscores)
         {
             // Open on the list for the mode being played (Training has none).
-            highscoreMode = GameModes.Active == GameMode.Endurance ? GameMode.Endurance : GameMode.Mission;
+            // Open on the list for the game being played (or set up).
+            highscoreListIndex = GameModes.Active == GameMode.Endurance
+                ? HighscoreLists.Length - 1
+                : Mathf.Max(0, Array.FindIndex(HighscoreLists, l => l.mode == GameMode.Mission && l.length == MissionLength.Active));
             FillHighscores();
         }
         else
@@ -190,15 +202,15 @@ public sealed class AboutPanel : MonoBehaviour
         highscoreView.transform.SetParent(panel, false);
         Stretch(highscoreView.GetComponent<RectTransform>(), new Vector2(28f, 84f), new Vector2(-28f, -76f));
 
-        // Mission / Endurance switch.
-        highscoreModeImages = new Image[HighscoreModes.Length];
-        for (var i = 0; i < HighscoreModes.Length; i++)
+        // Mission (per length) / Endurance switch.
+        highscoreModeImages = new Image[HighscoreLists.Length];
+        for (var i = 0; i < HighscoreLists.Length; i++)
         {
-            var mode = HighscoreModes[i];
-            var button = CreateButton(highscoreView.transform, font, GameModes.Label(mode), new Vector2(0.5f, 1f), new Vector2((i - (HighscoreModes.Length - 1) / 2f) * 190f, -18f), new Vector2(180f, 36f));
+            var index = i;
+            var button = CreateButton(highscoreView.transform, font, HighscoreLists[i].label, new Vector2(0.5f, 1f), new Vector2((i - (HighscoreLists.Length - 1) / 2f) * 184f, -18f), new Vector2(174f, 36f));
             button.onClick.AddListener(() =>
             {
-                highscoreMode = mode;
+                highscoreListIndex = index;
                 FillHighscores();
             });
             highscoreModeImages[i] = button.GetComponent<Image>();
@@ -241,22 +253,26 @@ public sealed class AboutPanel : MonoBehaviour
         var levels = (DifficultyLevel[])Enum.GetValues(typeof(DifficultyLevel));
         for (var i = 0; i < levels.Length && i < highscoreColumns.Length; i++)
         {
-            highscoreColumns[i].text = BuildHighscoreColumn(highscoreMode, levels[i]);
+            var list = HighscoreLists[highscoreListIndex];
+            highscoreColumns[i].text = BuildHighscoreColumn(list.mode, levels[i], list.length);
         }
 
         for (var i = 0; i < highscoreModeImages.Length; i++)
         {
-            highscoreModeImages[i].color = HighscoreModes[i] == highscoreMode ? TabActive : TabIdle;
+            highscoreModeImages[i].color = i == highscoreListIndex ? TabActive : TabIdle;
         }
     }
 
-    private static string BuildHighscoreColumn(GameMode mode, DifficultyLevel level)
+    private static string BuildHighscoreColumn(GameMode mode, DifficultyLevel level, MissionLengthOption length)
     {
         var sb = new StringBuilder();
-        var current = level == Difficulty.Selected && mode == GameModes.Selected ? "  <size=15><color=#9FD3FF>(selected)</color></size>" : string.Empty;
-        sb.Append($"<size=24><b><color=#FFDB73>{Difficulty.For(level).Label}</color></b></size>{current}\n\n");
+        var isSelected = level == Difficulty.Selected && mode == GameModes.Selected
+                         && (mode != GameMode.Mission || length == MissionLength.Selected);
+        var current = isSelected ? "  <size=15><color=#9FD3FF>(selected)</color></size>" : string.Empty;
+        var minutes = mode == GameMode.Mission ? $"  <size=16><color=#9AA3AD>{MissionLength.MinutesFor(length, level)} min</color></size>" : string.Empty;
+        sb.Append($"<size=24><b><color=#FFDB73>{Difficulty.For(level).Label}</color></b></size>{minutes}{current}\n\n");
 
-        var entries = HighscoreTable.Load(mode, level);
+        var entries = HighscoreTable.Load(mode, level, length);
         if (entries.Count == 0)
         {
             sb.Append("<i><color=#9AA3AD>No results yet.\nFinish a mission on this\ndifficulty to get on the list.</color></i>");
@@ -482,6 +498,10 @@ public static class AboutContent
     private static string RecentLine(CommanderCareer.GameRecord game)
     {
         var mode = Enum.TryParse(game.mode, out GameMode m) ? GameModes.Label(m) : game.mode;
+        if (game.minutes > 0)
+        {
+            mode += $" {game.minutes} min";
+        }
         var level = Enum.TryParse(game.difficulty, out DifficultyLevel d) ? Difficulty.For(d).Label : game.difficulty;
         var isEndurance = game.mode == nameof(GameMode.Endurance);
         var result = isEndurance
@@ -593,7 +613,8 @@ public static class AboutContent
         "You score for answered contacts, coverage, Education and every second you survive. " +
         "Missed contacts and Permit Risk cost points. Bronze, Silver and Gold medals unlock at " +
         "higher scores; the HUD shows the next one. Harder difficulties multiply your score. " +
-        "The Highscores list keeps your top 10 for each mode and difficulty.\n\n" +
+        "The Highscores list keeps your top 10 for each mode and difficulty, and for each mission length. " +
+        "Longer missions need higher scores for each medal, and contacts slowly speed up after the standard length.\n\n" +
         CareerSection() +
         $"{Head}Tips{HeadEnd}\n" +
         "  •  Read the Analysis report before you answer: the segment and intent tell you a lot.\n" +

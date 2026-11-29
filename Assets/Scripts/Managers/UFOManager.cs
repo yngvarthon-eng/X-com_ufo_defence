@@ -805,6 +805,7 @@ public class UFOManager : MonoBehaviour
         perSecond *= GetPriorityContactRateMultiplier();
         perSecond *= Difficulty.ActivePreset.SpawnRateMultiplier;
         perSecond *= GameModes.EnduranceSpawnMultiplier(GetMissionElapsedSeconds());
+        perSecond *= MissionLength.SpawnMultiplier(GetMissionElapsedSeconds());
 
         // Pressure: Probe=0, Commit=1, Overreach=2. Summed across active segments.
         var pressure = 0;
@@ -860,6 +861,7 @@ public class UFOManager : MonoBehaviour
 
         return Mathf.Max(1f, responseChoiceTimeoutSeconds * mult * Difficulty.ActivePreset.ResponseTimeoutMultiplier
                              * GameModes.EnduranceTimeoutMultiplier(GetMissionElapsedSeconds())
+                             * MissionLength.TimeoutMultiplier(GetMissionElapsedSeconds())
                              * CommanderCareer.ResponseWindowMultiplier);
     }
 

@@ -98,6 +98,7 @@ public static class CommanderCareer
     {
         public string mode;        // GameMode name.
         public string difficulty;  // DifficultyLevel name.
+        public int minutes;        // Mission length in minutes; 0 for Endurance and older records.
         public string rank;        // Rank held during the game.
         public string promotedTo;  // Rank reached at the end, or "" if no promotion.
         public string medal;       // "Gold", "Silver", "Bronze" or "".

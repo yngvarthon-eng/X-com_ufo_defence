@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using UnityEngine;
 
 /// <summary>
-/// Local top-10 list per game mode and difficulty, kept in PlayerPrefs (browser storage on the web).
+/// Local top-10 list per game mode, difficulty and (in Mission mode) mission length, kept in PlayerPrefs (browser storage on the web).
 /// Every finished mission is offered; only the ten best per list are kept. Training has no list.
 /// </summary>
 public static class HighscoreTable
@@ -29,9 +29,9 @@ public static class HighscoreTable
         public List<Entry> entries;
     }
 
-    public static List<Entry> Load(GameMode mode, DifficultyLevel level)
+    public static List<Entry> Load(GameMode mode, DifficultyLevel level, MissionLengthOption length = MissionLengthOption.Standard)
     {
-        var json = PlayerPrefs.GetString(PrefKey(mode, level), string.Empty);
+        var json = PlayerPrefs.GetString(PrefKey(mode, level, length), string.Empty);
         if (string.IsNullOrWhiteSpace(json))
         {
             return new List<Entry>();
@@ -50,9 +50,9 @@ public static class HighscoreTable
     }
 
     /// <summary>Add a result. Returns its place (1-based) if it made the list, otherwise 0.</summary>
-    public static int Submit(GameMode mode, DifficultyLevel level, Entry entry)
+    public static int Submit(GameMode mode, DifficultyLevel level, MissionLengthOption length, Entry entry)
     {
-        var entries = Load(mode, level);
+        var entries = Load(mode, level, length);
         entries.Add(entry);
         // Highest score first; on a tie the older entry keeps the higher place.
         var ordered = new List<Entry>(entries);
@@ -73,7 +73,7 @@ public static class HighscoreTable
             place = 0;
         }
 
-        PlayerPrefs.SetString(PrefKey(mode, level), JsonUtility.ToJson(new Store { entries = ordered }));
+        PlayerPrefs.SetString(PrefKey(mode, level, length), JsonUtility.ToJson(new Store { entries = ordered }));
         PlayerPrefs.Save();
         return place;
     }
@@ -85,7 +85,10 @@ public static class HighscoreTable
         {
             foreach (DifficultyLevel level in Enum.GetValues(typeof(DifficultyLevel)))
             {
-                PlayerPrefs.DeleteKey(PrefKey(mode, level));
+                foreach (MissionLengthOption length in Enum.GetValues(typeof(MissionLengthOption)))
+                {
+                    PlayerPrefs.DeleteKey(PrefKey(mode, level, length));
+                }
             }
         }
 
@@ -93,6 +96,8 @@ public static class HighscoreTable
     }
 
     // Mission keeps the original "xcon.highscores.normal" keys; other modes add ".endurance" etc. after the prefix.
-    private static string PrefKey(GameMode mode, DifficultyLevel level) =>
-        PrefKeyPrefix + (mode == GameMode.Mission ? string.Empty : mode.ToString().ToLowerInvariant() + ".") + level.ToString().ToLowerInvariant();
+    // Long missions add a length suffix ("xcon.highscores.normal.len1"); Standard length keeps the old key.
+    private static string PrefKey(GameMode mode, DifficultyLevel level, MissionLengthOption length) =>
+        PrefKeyPrefix + (mode == GameMode.Mission ? string.Empty : mode.ToString().ToLowerInvariant() + ".") + level.ToString().ToLowerInvariant()
+        + (mode == GameMode.Mission ? MissionLength.KeySuffix(length) : string.Empty);
 }

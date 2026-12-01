@@ -2,6 +2,7 @@ using UnityEngine;
 using XCon.UI.Boxes;
 using XCon.Smuggling;
 using XCon.Recovery;
+using XCon.Endgame;
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -78,6 +79,7 @@ public class GameManager : MonoBehaviour
         public string networkStateJson;
         public string hazardSitesJson;
         public string crashSitesJson;
+        public string setbacksJson;
         public string squadLoadout;
         public int squadExposures;
         public string commanderName;
@@ -192,6 +194,7 @@ public class GameManager : MonoBehaviour
         Victory,
         PermitRiskFailure,
         ConsecutiveExpireFailure,
+        CriminalDominance,
     }
 
     private enum MedalTier
@@ -311,6 +314,11 @@ public class GameManager : MonoBehaviour
         if (GetComponent<SmugglingNetwork>() == null)
         {
             gameObject.AddComponent<SmugglingNetwork>();
+        }
+
+        if (GetComponent<CommandSetbacks>() == null)
+        {
+            gameObject.AddComponent<CommandSetbacks>();
         }
 
         // Ensure response-related managers exist.
@@ -728,7 +736,9 @@ public class GameManager : MonoBehaviour
         RefreshWelcomeLabels();
         RefreshMissionHud();
         var preset = Difficulty.ActivePreset;
-        SetWelcomeInfo($"Difficulty: {preset.Label}. Score x{preset.ScoreMultiplier:0.##}.");
+        var chances = XCon.Endgame.SetbackRules.AllowedFor(Difficulty.Active);
+        SetWelcomeInfo($"Difficulty: {preset.Label}. Score x{preset.ScoreMultiplier:0.##}. " +
+                       (chances == 0 ? "No reprieves." : chances == 1 ? "1 reprieve." : $"{chances} reprieves."));
     }
 
     private void CycleLengthOnReadyPanel()
@@ -1076,6 +1086,7 @@ public class GameManager : MonoBehaviour
         }
 
         GetCrashSites()?.ImportStateJson(state.crashSitesJson);
+        GetSetbacks()?.ImportStateJson(state.setbacksJson);
 
         var squad = GetSquad();
         if (squad != null)
@@ -1393,9 +1404,25 @@ public class GameManager : MonoBehaviour
         cachedUfoManager = ufo;
         EvaluateDynamicMoodShift(ufo);
 
+        // A broken meter costs a reprieve if one is left (see CommandSetbacks); otherwise the run ends.
         if (ufo != null && ufo.PermitRisk >= permitRiskFailThreshold)
         {
-            EndMission(MissionEndReason.PermitRiskFailure, ufo);
+            if (!TryAbsorbSetback(SetbackKind.Political))
+            {
+                EndMission(MissionEndReason.PermitRiskFailure, ufo);
+            }
+
+            return;
+        }
+
+        var network = GetSmugglingNetwork();
+        if (network != null && network.CartelPower >= NetworkRules.CartelPowerMax)
+        {
+            if (!TryAbsorbSetback(SetbackKind.Criminal))
+            {
+                EndMission(MissionEndReason.CriminalDominance, ufo);
+            }
+
             return;
         }
 
@@ -1420,7 +1447,15 @@ public class GameManager : MonoBehaviour
 
             if (streak >= consecutiveExpireFailThreshold)
             {
-                EndMission(MissionEndReason.ConsecutiveExpireFailure, ufo);
+                if (TryAbsorbSetback(SetbackKind.Tempo))
+                {
+                    expireStreakWarningIssued = false;
+                }
+                else
+                {
+                    EndMission(MissionEndReason.ConsecutiveExpireFailure, ufo);
+                }
+
                 return;
             }
         }
@@ -1511,11 +1546,36 @@ public class GameManager : MonoBehaviour
     }
 
     // Playtest helpers: right-click the GameManager component in the Inspector during Play mode.
+    private bool TryAbsorbSetback(SetbackKind kind)
+    {
+        var setbacks = GetSetbacks();
+        if (setbacks == null || !setbacks.TryAbsorb(kind, missionElapsedSeconds))
+        {
+            return false;
+        }
+
+        cuePlayer?.PlayExpireStreakWarning();
+        RefreshMissionHud();
+        return true;
+    }
+
+    private CommandSetbacks GetSetbacks()
+    {
+        return CommandSetbacks.Instance != null ? CommandSetbacks.Instance : GetComponent<CommandSetbacks>();
+    }
+
     [ContextMenu("Debug/End Mission Now (Victory)")]
     private void DebugEndMissionVictory() => EndMission(MissionEndReason.Victory, GetComponent<UFOManager>());
 
     [ContextMenu("Debug/End Mission Now (Permit Risk Failure)")]
     private void DebugEndMissionFailure() => EndMission(MissionEndReason.PermitRiskFailure, GetComponent<UFOManager>());
+
+    // Push a meter to its limit, to test setbacks (a reprieve if one is left, otherwise the run ends).
+    [ContextMenu("Debug/Break Permit Risk")]
+    private void DebugBreakPermitRisk() => GetComponent<UFOManager>()?.AddPermitRiskFromHazard(200f);
+
+    [ContextMenu("Debug/Break Cartel Power")]
+    private void DebugBreakCartelPower() => GetSmugglingNetwork()?.AddCartelPower(200f);
 
     private void EndMission(MissionEndReason reason, UFOManager ufo)
     {
@@ -1782,6 +1842,7 @@ public class GameManager : MonoBehaviour
             $"Contacts: {ufo.TotalContactsSpawned}  Responses: {ufo.RespondedContactsCount}  Missed: {ufo.ExpiredResponsesCount}\n" +
             $"Education: {Mathf.RoundToInt(ufo.Education)}  PermitRisk: {Mathf.RoundToInt(ufo.PermitRisk)}\n" +
             BuildExpireStreakHudText(ufo) +
+            BuildSetbackHudText() +
             BuildHazardHudText();
         FitMissionHudPanelToText();
     }
@@ -1802,6 +1863,12 @@ public class GameManager : MonoBehaviour
         {
             panelRect.sizeDelta = new Vector2(panelRect.sizeDelta.x, targetHeight);
         }
+    }
+
+    private string BuildSetbackHudText()
+    {
+        var line = GetSetbacks()?.BuildHudLine();
+        return string.IsNullOrEmpty(line) ? string.Empty : "\n" + line;
     }
 
     private SquadManager GetSquad()
@@ -1849,6 +1916,7 @@ public class GameManager : MonoBehaviour
         }
 
         GetCrashSites()?.AppendScoreLines(networkScoreLines);
+        GetSetbacks()?.AppendScoreLines(networkScoreLines);
         return networkScoreLines;
     }
 
@@ -2157,11 +2225,19 @@ public class GameManager : MonoBehaviour
         var resultLine = reason == MissionEndReason.Victory
             ? "You held the line until mission timer elapsed."
             : GameModes.Active == GameMode.Endurance
-                ? $"You held the line for {elapsedMinutes}:{elapsedSecondsPart:00} before " +
-                  (reason == MissionEndReason.ConsecutiveExpireFailure ? "missed responses broke command tempo." : "permit risk shut X-Con down.")
-            : reason == MissionEndReason.ConsecutiveExpireFailure
-                ? "Command tempo collapsed from repeated missed responses."
-                : "Permit risk exceeded acceptable limits.";
+                ? $"You held the line for {elapsedMinutes}:{elapsedSecondsPart:00} before " + reason switch
+                {
+                    MissionEndReason.ConsecutiveExpireFailure => "missed responses broke command tempo.",
+                    MissionEndReason.CriminalDominance => "the cartels took control of the coast.",
+                    _ => "permit risk shut X-Con down.",
+                }
+            : reason switch
+            {
+                MissionEndReason.ConsecutiveExpireFailure => "Command tempo collapsed from repeated missed responses.",
+                MissionEndReason.CriminalDominance => "Cartel power reached 100. The cartels now run the coast and X-Con has lost the region.",
+                _ => "Permit risk exceeded acceptable limits.",
+            };
+        resultLine += BuildSetbackSummaryLine();
         var medalTier = GetMedalTier(score);
         var medalText = MedalTierToLabel(medalTier);
 
@@ -2185,6 +2261,25 @@ public class GameManager : MonoBehaviour
 
         var muleLines = BuildMuleBreakdownLines(ufo);
         return $"{resultLine}\n\nMode: {GameModes.Label(GameModes.Active)}  Difficulty: {Difficulty.ActivePreset.Label}  Time: {elapsedMinutes}:{elapsedSecondsPart:00}\nContacts: {ufo.TotalContactsSpawned}  Responses: {ufo.RespondedContactsCount}  Missed: {ufo.ExpiredResponsesCount}\nEducation: {Mathf.RoundToInt(ufo.Education)}  PermitRisk: {Mathf.RoundToInt(ufo.PermitRisk)}\n\nScore Breakdown:\n<color=#8CFF8C>+ Responses: {responsePoints}</color>  <color=#8CFF8C>+ Coverage: {coveragePoints}</color>\n<color=#8CFF8C>+ Education: {educationPoints}</color>  <color=#8CFF8C>+ Survival: {survivalBonus}</color>\n<color=#FF9B9B>- Missed: {missedPenalty}</color>  <color=#FF9B9B>- Risk: {riskPenalty}</color>{muleLines}{BuildDifficultyBreakdownLine()}\n\nScore: {score}\nMedal: {medalText}\nBest: {bestScore}{bestSuffix}{BuildCareerSummaryLines()}";
+    }
+
+    /// <summary>Setback timeline and peak cartel power for the end screen; empty when neither applies.</summary>
+    private string BuildSetbackSummaryLine()
+    {
+        var text = string.Empty;
+        var timeline = GetSetbacks()?.BuildTimeline();
+        if (!string.IsNullOrEmpty(timeline))
+        {
+            text += $"\n<color=#FFB366>Setbacks: {timeline}</color>";
+        }
+
+        var network = GetSmugglingNetwork();
+        if (network != null && network.CartelPeak >= 1f)
+        {
+            text += $"\n<color=#9AA3AD>Cartel power peaked at {Mathf.RoundToInt(network.CartelPeak)}.</color>";
+        }
+
+        return text;
     }
 
     private static Text CreatePanelLabel(Transform parent, string name, string content, int fontSize, Vector2 anchoredPosition)

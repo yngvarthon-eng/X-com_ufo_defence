@@ -12,8 +12,16 @@ public static class PlaytestMenu
     [MenuItem(Root + "End Mission Now (Permit Risk Failure)")]
     private static void EndMissionFailure() => Send("DebugEndMissionFailure");
 
+    [MenuItem(Root + "Break Permit Risk (Setback Test)")]
+    private static void BreakPermitRisk() => Send("DebugBreakPermitRisk");
+
+    [MenuItem(Root + "Break Cartel Power (Setback Test)")]
+    private static void BreakCartelPower() => Send("DebugBreakCartelPower");
+
     [MenuItem(Root + "End Mission Now (Victory)", true)]
     [MenuItem(Root + "End Mission Now (Permit Risk Failure)", true)]
+    [MenuItem(Root + "Break Permit Risk (Setback Test)", true)]
+    [MenuItem(Root + "Break Cartel Power (Setback Test)", true)]
     private static bool CanRun() => Application.isPlaying && GameManager.Instance != null;
 
     [MenuItem(Root + "Clear Highscores")]

@@ -253,13 +253,14 @@ namespace XCon.Recovery
             RemoveSite(site);
             Lost++;
             ufo?.AddPermitRiskFromHazard(CrashSiteRules.LostPermitRisk);
+            XCon.Smuggling.SmugglingNetwork.Instance?.AddCartelPower(XCon.Smuggling.NetworkRules.CartelLostWreckGain);
 
             Publish(
                 $"crash/lost/{site.Id}",
                 BoxSeverity.Warn,
                 "Wreck Lost",
                 $"Salvagers reached crash site #{site.Id} first. The {site.Craft.ToLowerInvariant()} will surface on the black market.\n" +
-                "Permit risk has risen." + WaitingLine());
+                "Permit risk and cartel power have risen." + WaitingLine());
         }
 
         private void RemoveSite(CrashSite site)

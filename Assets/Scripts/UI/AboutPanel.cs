@@ -581,9 +581,18 @@ public static class AboutContent
         $"{Head}Goal{HeadEnd}\n" +
         "<b>Mission:</b> survive until the timer reaches 0:00.  <b>Endurance:</b> survive as long as you can; " +
         "every minute brings more contacts and less time to answer.  <b>Training:</b> practise freely.\n\n" +
-        "In Mission and Endurance you fail if:\n" +
-        "  •  <b>Permit Risk</b> reaches 100, or\n" +
+        "In Mission and Endurance three things can break a run:\n" +
+        "  •  <b>Permit Risk</b> reaches 100,\n" +
+        "  •  <b>Cartel Power</b> reaches 100, or\n" +
         "  •  you miss too many contacts in a row (3 on Normal, 5 on Easy, 2 on Hard).\n\n" +
+        $"{Head}Reprieves{HeadEnd}\n" +
+        "The first time something breaks, you may get a <b>setback</b> instead of losing: Easy gives 2 reprieves, " +
+        "Normal 1 and Hard none. The HUD shows how many are left. Each setback costs " +
+        $"{XCon.Endgame.SetbackRules.ScorePenalty} points and leaves a lasting mark on the run:\n" +
+        "  •  <b>Oversight Hearing</b> (Permit Risk): it drops to 50, but rises 25% faster from then on.\n" +
+        "  •  <b>Cartels Take a Region</b> (Cartel Power): it drops to 50, but more Mules fly from then on.\n" +
+        "  •  <b>Command Shake-up</b> (miss streak): the streak is cleared, but you get 10% less time to answer.\n" +
+        "With no reprieves left, the next break ends the run.\n\n" +
         $"{Head}A contact, step by step{HeadEnd}\n" +
         "1.  A UFO appears on the map.\n" +
         "2.  An <b>Analysis</b> report describes it: who is likely behind it, what they seem to want, crew size.\n" +
@@ -653,11 +662,15 @@ public static class AboutContent
         "<b>Human</b>  —  people flying craft of their own, mostly criminal smugglers.\n\n" +
         "Each segment <b>escalates</b> through three stages, Probe, Commit and Overreach, " +
         "depending on how you have handled it so far.\n\n" +
-        $"{Head}Your two meters{HeadEnd}\n" +
+        $"{Head}Your meters{HeadEnd}\n" +
         "<b>Education</b>  —  how well trained the public and your teams are. Higher Education makes " +
         "your responses more likely to succeed. It grows from research and education bulletins.\n" +
         "<b>Permit Risk</b>  —  the political and legal heat on X-Con. Bad calls, public operations and " +
-        "open hazard sites raise it. At 100 your permit is pulled and the mission ends.\n\n" +
+        "open hazard sites raise it. At 100 your permit is pulled.\n" +
+        "<b>Cartel Power</b>  —  how strong the smuggling cartels are. Every delivered Mule cargo feeds it, " +
+        "and so do wrecks lost to salvagers and nuclear blackmail. Recovering, downing or scanning Mules cuts it, " +
+        "and so do NIA's breakthroughs: mapping the route, raiding the depot and exposing the broker. " +
+        "At 100 the cartels take over a region. It shows on the HUD once the cartels gain ground.\n\n" +
         $"{Head}Mules: smuggler cargo craft{HeadEnd}\n" +
         "Low-tech craft with no crew, carrying goods only. The cargo may be ordinary contraband, " +
         "toxic heavy metals, drug precursor chemicals, or, rarely, a nuclear warhead.\n" +

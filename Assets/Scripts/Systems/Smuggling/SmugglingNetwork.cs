@@ -48,6 +48,29 @@ namespace XCon.Smuggling
         public const int StudyScore = 400;
         public const int RecoveredScore = 500;
         public const int BlackmailPenalty = 800;
+
+        // Cartel power (0-100). Delivered cargo and black-market losses feed it; network wins cut it.
+        // Gains are scaled by the difficulty (like permit risk). At 100 the cartels take over.
+        public const float CartelPowerMax = 100f;
+        public const float CartelWarningAt = 75f;
+        public const float CartelWarningResetBelow = 60f;
+        public const float CartelBlackmailGain = 25f;      // Per warhead, when a crisis fails.
+        public const float CartelLostWreckGain = 6f;       // Salvagers sold a crash site wreck.
+        public const float CartelRecoveredCut = 4f;        // Mule hold recovered.
+        public const float CartelDownedIntactCut = 3f;     // Mule downed, hold intact.
+        public const float CartelScannedCut = 1f;          // Mule tracked and scanned.
+        public const float CartelRouteMappedCut = 5f;
+        public const float CartelRaidCut = 25f;
+        public const float CartelBrokerCut = 20f;
+        public const float CartelWarheadRecoveredCut = 10f; // Per warhead traced in a crisis.
+
+        public static float CartelDeliveredGain(MuleCargoType type) => type switch
+        {
+            MuleCargoType.NuclearWarhead => 30f,
+            MuleCargoType.HeavyMetals => 15f,
+            MuleCargoType.DrugPrecursors => 15f,
+            _ => 12f,
+        };
     }
 
     /// <summary>Everything about the network that is kept in the save slot.</summary>
@@ -64,6 +87,9 @@ namespace XCon.Smuggling
         public int warheadsBaited;
         public int warheadsRecovered;
         public int blackmailEvents;
+        public float cartelPower;     // 0-100; missing in older saves (= 0).
+        public bool cartelWarned;     // The 75 warning was shown and power has not dropped back below 60.
+        public float cartelPeak;      // Highest cartel power this game, for the end screen.
 
         // Open story beats, so a save made mid-event resumes it.
         public bool custodyPending;
@@ -98,6 +124,9 @@ namespace XCon.Smuggling
         public float WarheadWeightMultiplier => state.stage >= 3 ? NetworkRules.BrokerWarheadWeightMultiplier : 1f;
         public int WarheadsRecovered => state.warheadsRecovered;
         public int BlackmailEvents => state.blackmailEvents;
+        public float CartelPower => state.cartelPower;
+        public float CartelPeak => state.cartelPeak;
+        public bool Raided => state.raided;
 
         private void Awake()
         {
@@ -167,6 +196,22 @@ namespace XCon.Smuggling
                 AddLeads(leads, $"Contact #{contactId}: {DescribeOutcome(outcome)}");
             }
 
+            switch (outcome)
+            {
+                case MuleOutcome.Delivered:
+                    AddCartelPower(NetworkRules.CartelDeliveredGain(cargo.Type));
+                    break;
+                case MuleOutcome.Recovered:
+                    AddCartelPower(-NetworkRules.CartelRecoveredCut);
+                    break;
+                case MuleOutcome.DownedIntact:
+                    AddCartelPower(-NetworkRules.CartelDownedIntactCut);
+                    break;
+                case MuleOutcome.Scanned:
+                    AddCartelPower(-NetworkRules.CartelScannedCut);
+                    break;
+            }
+
             if (!isWarhead)
             {
                 return;
@@ -231,6 +276,7 @@ namespace XCon.Smuggling
                 switch (state.stage)
                 {
                     case 1:
+                        AddCartelPower(-NetworkRules.CartelRouteMappedCut);
                         Publish(
                             "network/stage/1",
                             BoxSeverity.Warn,
@@ -244,6 +290,7 @@ namespace XCon.Smuggling
                         break;
 
                     case 3:
+                        AddCartelPower(-NetworkRules.CartelBrokerCut);
                         if (ufo != null)
                         {
                             ufo.AddEducationFromHazard(NetworkRules.BrokerEducationGain);
@@ -274,6 +321,7 @@ namespace XCon.Smuggling
                     () =>
                     {
                         state.raided = true;
+                        AddCartelPower(-NetworkRules.CartelRaidCut);
                         if (ufo != null)
                         {
                             ufo.AdjustHumanEscalation(NetworkRules.RaidHumanEscalationDelta);
@@ -448,6 +496,7 @@ namespace XCon.Smuggling
 
             crisisActive = false;
             state.warheadsRecovered += crisisWarheads;
+            AddCartelPower(-NetworkRules.CartelWarheadRecoveredCut * crisisWarheads);
             if (ufo != null)
             {
                 ufo.AddEducationFromHazard(NetworkRules.RecoveredEducationGain);
@@ -467,6 +516,7 @@ namespace XCon.Smuggling
         {
             crisisActive = false;
             state.blackmailEvents += crisisWarheads;
+            AddCartelPower(NetworkRules.CartelBlackmailGain * crisisWarheads);
             if (ufo != null)
             {
                 ufo.AddPermitRiskFromHazard(NetworkRules.BlackmailPermitRisk);
@@ -501,6 +551,15 @@ namespace XCon.Smuggling
                 parts.Add($"Network: {state.leads} leads ({stageName})");
             }
 
+            // Always shown (outside Training) so the player knows the meter exists before it starts to climb.
+            if (!GameModes.IsTraining)
+            {
+                var power = Mathf.RoundToInt(state.cartelPower);
+                parts.Add(state.cartelPower >= NetworkRules.CartelWarningAt
+                    ? $"<color=#FF8A8A>Cartel power {power}</color>"
+                    : $"Cartel power {power}");
+            }
+
             if (crisisActive)
             {
                 parts.Add($"<color=#FF8A8A>LOOSE WARHEAD {FormatSeconds(crisisRemainingSeconds)}  trace {Mathf.Min(crisisLeadsGathered, crisisLeadsNeeded)}/{crisisLeadsNeeded}</color>");
@@ -508,6 +567,56 @@ namespace XCon.Smuggling
 
             return string.Join("  |  ", parts);
         }
+
+        // ---------------------------------------------------------------------
+        // Cartel power
+        // ---------------------------------------------------------------------
+
+        /// <summary>
+        /// Change cartel power. Gains are scaled by the difficulty; cuts are not.
+        /// Warns once when power reaches 75 (again only after it has dropped below 60).
+        /// </summary>
+        public void AddCartelPower(float delta)
+        {
+            if (Mathf.Approximately(delta, 0f))
+            {
+                return;
+            }
+
+            if (delta > 0f)
+            {
+                delta *= Difficulty.ActivePreset.PermitRiskGainMultiplier;
+            }
+
+            state.cartelPower = Mathf.Clamp(state.cartelPower + delta, 0f, NetworkRules.CartelPowerMax);
+            state.cartelPeak = Mathf.Max(state.cartelPeak, state.cartelPower);
+
+            if (state.cartelPower < NetworkRules.CartelWarningResetBelow)
+            {
+                state.cartelWarned = false;
+            }
+            else if (!state.cartelWarned && state.cartelPower >= NetworkRules.CartelWarningAt && state.cartelPower < NetworkRules.CartelPowerMax)
+            {
+                state.cartelWarned = true;
+                Publish(
+                    "network/cartel/warning",
+                    BoxSeverity.Critical,
+                    "Cartels Gaining Ground",
+                    $"Cartel power is at {Mathf.RoundToInt(state.cartelPower)} of {NetworkRules.CartelPowerMax:0}.\n" +
+                    "Delivered cargo is paying for patrols, bribes and new routes. At 100 they take over a region.\n\n" +
+                    "Recover, down or scan Mules, and push NIA's investigation, to cut their power.");
+            }
+        }
+
+        /// <summary>After the cartels take a region they consolidate: power drops back to this level.</summary>
+        public void SetCartelPowerAfterTakeover(float value)
+        {
+            state.cartelPower = Mathf.Clamp(value, 0f, NetworkRules.CartelPowerMax);
+            state.cartelWarned = state.cartelPower >= NetworkRules.CartelWarningResetBelow;
+        }
+
+        [ContextMenu("Debug/Cartel Power +25")]
+        private void DebugCartelPowerUp() => AddCartelPower(25f / Mathf.Max(0.01f, Difficulty.ActivePreset.PermitRiskGainMultiplier));
 
         /// <summary>Score contributions as (label, points). Points are negative for penalties.</summary>
         public void AppendScoreLines(List<KeyValuePair<string, int>> lines)

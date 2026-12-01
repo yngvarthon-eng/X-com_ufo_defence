@@ -4,6 +4,7 @@ using System.Collections;
 using System.Collections.Generic;
 using XCon.UI.Boxes;
 using XCon.Smuggling;
+using XCon.Endgame;
 using UnityEngine.UI;
 
 using Object = UnityEngine.Object;
@@ -242,6 +243,12 @@ public class UFOManager : MonoBehaviour
     private float pendingContactBeganAt;
     private bool secondChanceUsed; // Colonel rank bonus, once per game.
     private bool hasPendingResponse;
+
+    // Only one Response Choice is open at a time. A contact whose prompt comes due while another is
+    // open waits here, and is asked once the open one is answered or expires. Without this the new
+    // prompt took over the open slot: the old prompt froze on screen and keys answered the new contact.
+    private readonly Queue<(int contactId, Vector3 position)> waitingResponseContacts = new();
+    private int responsePromptsScheduled; // Spawned contacts still in their delay before the prompt.
     private int pendingLastCountdownSeconds = -1;
     private bool pendingResponseShownPaused;
 
@@ -681,7 +688,21 @@ public class UFOManager : MonoBehaviour
         if (GameMenuController.IsPaused)
         {
             HoldPendingResponseWhilePaused();
+            // Paused time must not count towards the next spawn either, or a contact spawns the
+            // moment the game resumes, while an earlier contact is still waiting for its prompt.
+            if (nextAutoSpawnAt > 0f)
+            {
+                nextAutoSpawnAt += Time.unscaledDeltaTime;
+            }
+
             return;
+        }
+
+        if (!hasPendingResponse && waitingResponseContacts.Count > 0)
+        {
+            var next = waitingResponseContacts.Dequeue();
+            var nextQueue = BoxMessageQueue.Instance != null ? BoxMessageQueue.Instance : UnityEngine.Object.FindAnyObjectByType<BoxMessageQueue>();
+            PublishResponseChoice(nextQueue, next.contactId, next.position);
         }
 
         if (pendingResponseShownPaused)
@@ -772,7 +793,8 @@ public class UFOManager : MonoBehaviour
             return;
         }
 
-        if (pauseAutoSpawnWhileAwaitingResponse && hasPendingResponse)
+        if (pauseAutoSpawnWhileAwaitingResponse
+            && (hasPendingResponse || responsePromptsScheduled > 0 || waitingResponseContacts.Count > 0))
         {
             return;
         }
@@ -834,10 +856,25 @@ public class UFOManager : MonoBehaviour
         };
     }
 
-    /// <summary>Difficulty scales permit risk increases only; reductions are left as they are.</summary>
+    /// <summary>
+    /// Difficulty (and oversight after a hearing setback) scales permit risk increases only;
+    /// reductions are left as they are.
+    /// </summary>
     private static float ApplyDifficultyToPermitRiskGain(float delta)
     {
-        return delta > 0f ? delta * Difficulty.ActivePreset.PermitRiskGainMultiplier : delta;
+        return delta > 0f ? delta * Difficulty.ActivePreset.PermitRiskGainMultiplier * CommandSetbacks.PermitGainMultiplier : delta;
+    }
+
+    /// <summary>Oversight hearing setback: permit risk drops back to this level (never raises it).</summary>
+    public void LowerPermitRiskTo(float value)
+    {
+        permitRisk = Mathf.Min(permitRisk, Mathf.Clamp(value, 0f, 100f));
+    }
+
+    /// <summary>Command shake-up setback: the miss streak starts over.</summary>
+    public void ResetExpireStreak()
+    {
+        consecutiveExpiredResponsesCount = 0;
     }
 
     private float GetEffectiveResponseChoiceTimeoutSeconds()
@@ -862,6 +899,7 @@ public class UFOManager : MonoBehaviour
         return Mathf.Max(1f, responseChoiceTimeoutSeconds * mult * Difficulty.ActivePreset.ResponseTimeoutMultiplier
                              * GameModes.EnduranceTimeoutMultiplier(GetMissionElapsedSeconds())
                              * MissionLength.TimeoutMultiplier(GetMissionElapsedSeconds())
+                             * CommandSetbacks.ResponseWindowMultiplier
                              * CommanderCareer.ResponseWindowMultiplier);
     }
 
@@ -1138,6 +1176,12 @@ public class UFOManager : MonoBehaviour
             return;
         }
 
+        if (hasPendingResponse && pendingContactId != contactId)
+        {
+            waitingResponseContacts.Enqueue((contactId, position));
+            return;
+        }
+
         // Incident assessments can be critical too; explicitly yield focus to response choice.
         // Also drop any queued copy, or it would surface later about a contact that is already handled.
         queue.DismissIfCurrent($"ufo/incident/{contactId}");
@@ -1168,11 +1212,13 @@ public class UFOManager : MonoBehaviour
 
     private IEnumerator PublishResponseChoiceAfterDelay(BoxMessageQueue queue, int contactId, Vector3 position, float delaySeconds)
     {
+        responsePromptsScheduled++;
         if (delaySeconds > 0f)
         {
             yield return WaitForGameplaySeconds(delaySeconds);
         }
 
+        responsePromptsScheduled = Mathf.Max(0, responsePromptsScheduled - 1);
         PublishResponseChoice(queue, contactId, position);
     }
 
@@ -1332,6 +1378,7 @@ public class UFOManager : MonoBehaviour
     /// </summary>
     public void CancelPendingResponse()
     {
+        waitingResponseContacts.Clear();
         if (!hasPendingResponse)
         {
             return;
@@ -1994,7 +2041,9 @@ public class UFOManager : MonoBehaviour
                         }
                         else
                         {
-                            quietCargo = UnityEngine.Random.value < quietCargoChanceWhenSmuggler;
+                            // After the cartels take a region, more smugglers fly Mules instead of quiet cargo.
+                            var muleShare = Mathf.Clamp01((1f - quietCargoChanceWhenSmuggler) * CommandSetbacks.MuleShareMultiplier);
+                            quietCargo = UnityEngine.Random.value < 1f - muleShare;
                         }
                         if (quietCargo)
                         {

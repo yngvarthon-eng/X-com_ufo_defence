@@ -151,6 +151,9 @@ public class GameManager : MonoBehaviour
     private bool rankStartBonusPending;
     private int lastMeritEarned;
     private int lastCommendationMerit;
+    private int lastMeritLost; // Taken by a shut-down (after rank protection).
+    private bool lastEnduranceSurvived;
+    private MissionOutcome lastOutcome;
     private readonly List<CommanderCareer.Commendation> lastCommendations = new();
     private CommanderRank lastRankBefore;
     private CommanderRank lastRankAfter;
@@ -1608,6 +1611,8 @@ public class GameManager : MonoBehaviour
         }
 
         var medalTier = GetMedalTier(score);
+        lastOutcome = ClassifyOutcome(reason, ufo);
+        Debug.Log($"[Mission] Outcome: {lastOutcome.Key}");
         AwardCareerMerit(reason, ufo, score, medalTier);
         lastHighscorePlace = GameModes.IsTraining ? 0 : HighscoreTable.Submit(GameModes.Active, Difficulty.Active, MissionLength.Active, new HighscoreTable.Entry
         {
@@ -1616,6 +1621,7 @@ public class GameManager : MonoBehaviour
             score = score,
             medal = medalTier == MedalTier.None ? string.Empty : medalTier.ToString(),
             victory = reason == MissionEndReason.Victory,
+            outcome = lastOutcome.Key,
             seconds = Mathf.FloorToInt(missionElapsedSeconds),
             dateUtc = DateTime.UtcNow.ToString("o"),
         });
@@ -1648,6 +1654,8 @@ public class GameManager : MonoBehaviour
         lastMeritEarned = 0;
         lastCommendationMerit = 0;
         lastCommendations.Clear();
+        lastMeritLost = 0;
+        lastEnduranceSurvived = false;
         lastRankBefore = lastRankAfter = CommanderCareer.ActiveRank;
         lastMeritTotal = CommanderCareer.LoadMerit(commanderName);
         if (GameModes.IsTraining)
@@ -1655,9 +1663,12 @@ public class GameManager : MonoBehaviour
             return;
         }
 
-        var survived = reason == MissionEndReason.Victory
-            || (GameModes.Active == GameMode.Endurance && missionElapsedSeconds >= CommanderCareer.EnduranceSurvivalSeconds);
-        lastMeritEarned = CommanderCareer.MeritForGame(score, (int)medalTier, survived);
+        lastEnduranceSurvived = GameModes.Active == GameMode.Endurance && missionElapsedSeconds >= CommanderCareer.EnduranceSurvivalSeconds;
+        var survived = reason == MissionEndReason.Victory || lastEnduranceSurvived;
+        // A shut-down earns no merit from the game itself (commendations still count) and costs a
+        // rank-protected penalty. Endurance runs that held past the survival time are spared.
+        var shutDown = lastOutcome.Tier == EndTier.ShutDown && !lastEnduranceSurvived;
+        lastMeritEarned = shutDown ? 0 : CommanderCareer.MeritForGame(score, (int)medalTier, survived);
 
         var hazardSites = GetHazardSites();
         lastCommendations.AddRange(CommanderCareer.NewCommendations(commanderName, new CommanderCareer.GameStats
@@ -1682,6 +1693,12 @@ public class GameManager : MonoBehaviour
         }
 
         lastMeritEarned += lastCommendationMerit;
+        if (shutDown)
+        {
+            // Penalty first, so it is measured against the rank held during the game.
+            lastMeritLost = CommanderCareer.RemoveMeritRankProtected(commanderName, MissionOutcome.ShutDownMeritPenalty);
+        }
+
         var result = CommanderCareer.AddMerit(commanderName, lastMeritEarned);
         lastRankBefore = result.before;
         lastRankAfter = result.after;
@@ -1697,8 +1714,9 @@ public class GameManager : MonoBehaviour
             medal = medalTier == MedalTier.None ? string.Empty : medalTier.ToString(),
             score = score,
             seconds = Mathf.FloorToInt(missionElapsedSeconds),
-            merit = lastMeritEarned,
+            merit = lastMeritEarned - lastMeritLost,
             victory = reason == MissionEndReason.Victory,
+            outcome = lastOutcome.Key,
             dateUtc = DateTime.UtcNow.ToString("o"),
             commendations = lastCommendations.ConvertAll(c => c.Id),
         });
@@ -1713,7 +1731,10 @@ public class GameManager : MonoBehaviour
         }
 
         var fromCommendations = lastCommendationMerit > 0 ? $" ({lastCommendationMerit} from commendations)" : string.Empty;
-        var text = $"\n\n<color=#9FD3FF>Merit +{lastMeritEarned}{fromCommendations}  ·  {CommanderCareer.ProgressText(lastMeritTotal)}</color>";
+        var meritPart = lastMeritLost > 0
+            ? $"Merit -{lastMeritLost} (shut down, rank kept)" + (lastMeritEarned > 0 ? $", +{lastMeritEarned}{fromCommendations}" : string.Empty)
+            : $"Merit +{lastMeritEarned}{fromCommendations}";
+        var text = $"\n\n<color=#9FD3FF>{meritPart}  ·  {CommanderCareer.ProgressText(lastMeritTotal)}</color>";
         foreach (var c in lastCommendations)
         {
             text += $"\n<color=#FFDB73><b>COMMENDATION: {c.Title}</b></color>  <color=#9FD3FF>+{c.Merit} merit</color>";
@@ -2172,7 +2193,9 @@ public class GameManager : MonoBehaviour
             ? $"Mission Complete, {RankedName}"
             : GameModes.Active == GameMode.Endurance
                 ? $"Endurance Over, {RankedName}"
-                : $"Mission Failed, {RankedName}";
+                : lastOutcome.Tier == EndTier.ShutDown
+                    ? $"X-Con Shut Down, {RankedName}"
+                    : $"Mission Failed, {RankedName}";
         var heading = CreatePanelLabel(missionEndPanel.transform, "Heading", headingText, 34, new Vector2(0f, -22f));
         heading.alignment = TextAnchor.MiddleCenter;
         heading.rectTransform.sizeDelta = new Vector2(endPanelWidth - 40f, 48f);
@@ -2222,21 +2245,11 @@ public class GameManager : MonoBehaviour
         var elapsedMinutes = elapsed / 60;
         var elapsedSecondsPart = elapsed % 60;
 
-        var resultLine = reason == MissionEndReason.Victory
-            ? "You held the line until mission timer elapsed."
-            : GameModes.Active == GameMode.Endurance
-                ? $"You held the line for {elapsedMinutes}:{elapsedSecondsPart:00} before " + reason switch
-                {
-                    MissionEndReason.ConsecutiveExpireFailure => "missed responses broke command tempo.",
-                    MissionEndReason.CriminalDominance => "the cartels took control of the coast.",
-                    _ => "permit risk shut X-Con down.",
-                }
-            : reason switch
-            {
-                MissionEndReason.ConsecutiveExpireFailure => "Command tempo collapsed from repeated missed responses.",
-                MissionEndReason.CriminalDominance => "Cartel power reached 100. The cartels now run the coast and X-Con has lost the region.",
-                _ => "Permit risk exceeded acceptable limits.",
-            };
+        var resultLine = lastOutcome.Story(lastMeritLost, lastEnduranceSurvived);
+        if (GameModes.Active == GameMode.Endurance)
+        {
+            resultLine = $"You held the line for {elapsedMinutes}:{elapsedSecondsPart:00}.\n" + resultLine;
+        }
         resultLine += BuildSetbackSummaryLine();
         var medalTier = GetMedalTier(score);
         var medalText = MedalTierToLabel(medalTier);
@@ -2264,6 +2277,27 @@ public class GameManager : MonoBehaviour
     }
 
     /// <summary>Setback timeline and peak cartel power for the end screen; empty when neither applies.</summary>
+    private MissionOutcome ClassifyOutcome(MissionEndReason reason, UFOManager ufo)
+    {
+        var breakKind = reason switch
+        {
+            MissionEndReason.PermitRiskFailure => BreakKind.Political,
+            MissionEndReason.CriminalDominance => BreakKind.Criminal,
+            MissionEndReason.ConsecutiveExpireFailure => BreakKind.Tempo,
+            _ => BreakKind.None,
+        };
+        var setbacks = GetSetbacks();
+        var network = GetSmugglingNetwork();
+        return MissionOutcome.Classify(
+            breakKind,
+            setbacks != null ? setbacks.TakenCount : 0,
+            setbacks != null ? setbacks.Count(SetbackKind.Political) : 0,
+            ufo != null ? ufo.PermitRisk : 0f,
+            permitRiskFailThreshold,
+            network != null ? network.CartelPower : 0f,
+            network != null && network.Stage >= 3);
+    }
+
     private string BuildSetbackSummaryLine()
     {
         var text = string.Empty;

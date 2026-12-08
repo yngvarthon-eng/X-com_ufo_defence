@@ -19,6 +19,7 @@ public static class HighscoreTable
         public string medal;      // "Gold", "Silver", "Bronze" or "".
         public string rank;       // Career rank held in that game, e.g. "Sergeant". Empty in older entries.
         public bool victory;      // false = the mission failed before the clock ran out.
+        public string outcome;    // MissionOutcome.Key. Empty in older entries.
         public int seconds;       // Time played. The headline number in Endurance.
         public string dateUtc;    // ISO 8601.
     }

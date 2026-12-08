@@ -63,6 +63,24 @@ public static class CommanderCareer
         return (RankFor(oldTotal), RankFor(newTotal), newTotal);
     }
 
+    /// <summary>
+    /// Take merit away, but never below the start of the commander's current rank (ranks are never lost).
+    /// Returns the merit actually removed.
+    /// </summary>
+    public static int RemoveMeritRankProtected(string commanderName, int loss)
+    {
+        var total = LoadMerit(commanderName);
+        var floor = MeritNeeded(RankFor(total));
+        var removed = Mathf.Clamp(total - floor, 0, Mathf.Max(0, loss));
+        if (removed > 0)
+        {
+            PlayerPrefs.SetInt(PrefKey(commanderName), total - removed);
+            PlayerPrefs.Save();
+        }
+
+        return removed;
+    }
+
     /// <summary>Overwrite a career's merit. Used by the Training test key (M / Shift+M).</summary>
     public static void SetMerit(string commanderName, int merit)
     {
@@ -104,8 +122,9 @@ public static class CommanderCareer
         public string medal;       // "Gold", "Silver", "Bronze" or "".
         public int score;
         public int seconds;
-        public int merit;
+        public int merit;          // Net merit; negative after a shut-down penalty.
         public bool victory;
+        public string outcome;     // MissionOutcome.Key, e.g. "Win.Clean", "CarriesOn", "ShutDown". Empty in older records.
         public string dateUtc;     // ISO 8601.
         public List<string> commendations; // Ids earned in this game.
     }

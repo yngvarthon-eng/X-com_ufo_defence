@@ -1,3 +1,4 @@
+using XCon.Endgame;
 using System;
 using System.Globalization;
 using System.Text;
@@ -284,7 +285,11 @@ public sealed class AboutPanel : MonoBehaviour
             var e = entries[i];
             var name = string.IsNullOrWhiteSpace(e.name) ? "Commander" : e.name.Replace('<', '(').Replace('>', ')');
             var medal = string.IsNullOrEmpty(e.medal) ? string.Empty : $"  ·  <color={MedalColor(e.medal)}>{e.medal}</color>";
-            var failed = e.victory ? string.Empty : "  ·  <color=#FF9B9B>failed</color>";
+            // Ending label for newer entries; older ones only say whether the mission failed.
+            var outcomeLabel = MissionOutcome.ColoredLabelFromKey(e.outcome);
+            var failed = !string.IsNullOrEmpty(outcomeLabel)
+                ? $"  ·  {outcomeLabel}"
+                : e.victory ? string.Empty : "  ·  <color=#FF9B9B>failed</color>";
             var score = e.score.ToString("N0", CultureInfo.InvariantCulture);
             var rankPrefix = string.IsNullOrEmpty(e.rank) || !Enum.TryParse(e.rank, out CommanderRank held)
                 ? string.Empty
@@ -293,7 +298,7 @@ public sealed class AboutPanel : MonoBehaviour
             if (mode == GameMode.Endurance)
             {
                 // Endurance always ends in failure; time held is the headline.
-                sb.Append($"      <b>{e.seconds / 60}:{e.seconds % 60:00}</b>  ·  {score} pts{medal}  ·  <color=#9AA3AD>{FormatDate(e.dateUtc)}</color>\n");
+                sb.Append($"      <b>{e.seconds / 60}:{e.seconds % 60:00}</b>  ·  {score} pts{medal}{(string.IsNullOrEmpty(outcomeLabel) ? string.Empty : "  ·  " + outcomeLabel)}  ·  <color=#9AA3AD>{FormatDate(e.dateUtc)}</color>\n");
             }
             else
             {
@@ -504,9 +509,15 @@ public static class AboutContent
         }
         var level = Enum.TryParse(game.difficulty, out DifficultyLevel d) ? Difficulty.For(d).Label : game.difficulty;
         var isEndurance = game.mode == nameof(GameMode.Endurance);
+        var outcomeLabel = MissionOutcome.ColoredLabelFromKey(game.outcome);
         var result = isEndurance
-            ? $"held <b>{Clock(game.seconds)}</b>"
-            : game.victory ? "<color=#8CFF8C>won</color>" : "<color=#FF9B9B>failed</color>";
+            ? $"held <b>{Clock(game.seconds)}</b>" + (string.IsNullOrEmpty(outcomeLabel) ? string.Empty : $", {outcomeLabel}")
+            : !string.IsNullOrEmpty(outcomeLabel)
+                ? outcomeLabel
+                : game.victory ? "<color=#8CFF8C>won</color>" : "<color=#FF9B9B>failed</color>";
+        var meritText = game.merit < 0
+            ? $"<color=#FF9B9B>{game.merit} merit</color>"
+            : $"<color=#9FD3FF>+{game.merit} merit</color>";
         var medal = string.IsNullOrEmpty(game.medal) ? string.Empty : $"  ·  {MedalTag(game.medal)}";
         var promoted = string.IsNullOrEmpty(game.promotedTo) ? string.Empty : $"  ·  <color=#FFDB73><b>promoted to {game.promotedTo}</b></color>";
         if (game.commendations != null)
@@ -517,7 +528,7 @@ public static class AboutContent
                 promoted += c == null ? string.Empty : $"  ·  <color=#FFDB73>{c.Title}</color>";
             }
         }
-        return $"  <color=#9AA3AD>{ShortDate(game.dateUtc)}</color>  {mode}, {level}  ·  {result}  ·  {game.score.ToString("N0", CultureInfo.InvariantCulture)} pts{medal}  ·  <color=#9FD3FF>+{game.merit} merit</color>{promoted}\n";
+        return $"  <color=#9AA3AD>{ShortDate(game.dateUtc)}</color>  {mode}, {level}  ·  {result}  ·  {game.score.ToString("N0", CultureInfo.InvariantCulture)} pts{medal}  ·  {meritText}{promoted}\n";
     }
 
     private static string MedalTag(string medal) => medal switch
@@ -593,6 +604,15 @@ public static class AboutContent
         "  •  <b>Cartels Take a Region</b> (Cartel Power): it drops to 50, but more Mules fly from then on.\n" +
         "  •  <b>Command Shake-up</b> (miss streak): the streak is cleared, but you get 10% less time to answer.\n" +
         "With no reprieves left, the next break ends the run.\n\n" +
+        $"{Head}Endings{HeadEnd}\n" +
+        "<b>Win</b>  —  the clock runs out with X-Con standing. How you won is on record: " +
+        "<b>Network Broken</b> (broker exposed), <b>Comeback</b> (won after a setback), <b>Shadow Win</b> (cartel power 60+), " +
+        "<b>Narrow Win</b> (permit risk near the limit) or <b>Clean Sweep</b> (no setbacks, low permit risk and cartel power).\n" +
+        "<b>X-Con Carries On</b>  —  the cartels took the coast or command collapsed. The mission failed, " +
+        "but the programme survives: you get merit, without the survival bonus.\n" +
+        "<b>X-Con Shut Down</b>  —  permit risk broke, or anything broke after an Oversight Hearing earlier in the run. " +
+        $"No merit from the game and -{MissionOutcome.ShutDownMeritPenalty} merit, but never below the start of your rank: " +
+        "you can't lose a rank. In Endurance, holding 10 minutes spares you the penalty.\n\n" +
         $"{Head}A contact, step by step{HeadEnd}\n" +
         "1.  A UFO appears on the map.\n" +
         "2.  An <b>Analysis</b> report describes it: who is likely behind it, what they seem to want, crew size.\n" +
